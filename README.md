@@ -6,7 +6,7 @@
 
 ## English
 
-Minimal, interactive post-installation script for Void Linux with selectable desktop options: Niri + optional Noctalia, Sway, KDE Plasma, Umbriel + Noctalia, or all of them. The script retains `set -euo pipefail` and supports `--dry-run`.
+Minimal, interactive post-installation script for Void Linux. Choose the window manager (Niri, Sway, Umbriel) and the environment (Noctalia, KDE Plasma) separately: Niri + Noctalia, Umbriel + Noctalia, several at once, or a window manager on its own. The script retains `set -euo pipefail` and supports `--dry-run`.
 
 ### Requirements and installation
 
@@ -31,17 +31,45 @@ The script reads prompts from `/dev/tty`, including when its source is piped int
 
 For the bundled wallpaper, use the Git clone installation so `void-desktop-setup-default.jpg` is beside the script. The piped command downloads only the script; without a local or previously installed image, wallpaper setup is skipped.
 
+### Questions and summary
+
+Every question comes first, and the window manager and the environment are separate choices:
+
+| Question | Options (one or more numbers) |
+| --- | --- |
+| Window manager | `1` Niri, `2` Sway, `3` Umbriel |
+| Environment | `1` Noctalia: bar, launcher and panels for the chosen window managers<br>`2` KDE Plasma: full desktop with its own window manager, as a separate session |
+
+For example, `1 3` and then `1` installs Niri + Noctalia and Umbriel + Noctalia, and you choose one when logging in. Press Enter to leave a question empty: no window manager for KDE Plasma alone, or no environment for a window manager on its own. To install everything, answer `1 2 3` and `1 2`. Noctalia needs at least one window manager.
+
+An invalid answer is asked again. The script then shows what it is going to do and waits:
+
+```text
+Summary / Resumen
+  GPU:                                     Intel Corporation UHD Graphics 620
+  Window managers / Gestores de ventanas:  Niri, Umbriel
+  Environment / Entorno:                   Noctalia
+  Repository / Repositorio:                adds / añade UniversalRepository
+  Network / Red:                           unchanged / sin cambios
+
+  Start the installation? / ¿Empezar la instalación? (y/N):
+```
+
+In yes/no questions Enter means no, and `y` or `s` (also `yes`, `si`, `sí`) means yes. Cancelling installs nothing and exits with status 1. The only package that can be installed before this point is `pciutils`, when `lspci` is missing, because it is needed to detect the GPU. After you confirm, the only question left is whether to trust the key of the added repository; XBPS asks it before any download.
+
 ### Package sources and Noctalia consent
 
 Niri, Sway and KDE (`kde-plasma`) use official Void packages. Noctalia, Noctalia Greeter and [Umbriel](https://github.com/noctalia-dev/umbriel), Noctalia's own Wayland compositor, use `https://universalrepo.pages.dev/void`, a **third-party repository not maintained by Void Linux**. It currently provides x86_64 glibc packages only.
 
-The Noctalia options install `dejavu-fonts-ttf` so minimal systems can render text. For the stock Niri and Sway sessions, it creates `/usr/local/share/wayland-sessions/niri.desktop` and `sway.desktop`, which launch the compositor through `dbus-run-session` and so provide a user D-Bus bus when logging in through the greeter. This also applies to a compositor added in a later run. Umbriel's packaged session (`start-umbriel`) already starts its own user bus. Existing local entries and customized launch commands are preserved.
+Every selection installs `dejavu-fonts-ttf`, because a minimal system may have no font for the terminal, the launcher or Noctalia. When Noctalia Greeter is installed, the script creates, for the stock Niri and Sway sessions, `/usr/local/share/wayland-sessions/niri.desktop` and `sway.desktop`, which launch the compositor through `dbus-run-session` and so provide a user D-Bus bus when logging in through the greeter. This also applies to a compositor added in a later run. Umbriel's packaged session (`start-umbriel`) already starts its own user bus. Existing local entries and customized launch commands are preserved.
 
-Choosing Niri + Noctalia, Umbriel + Noctalia or all desktops asks once, explicitly, before adding that repository. Only `y`/`Y` accepts. Before installing Noctalia, a separate `xbps-install -S` reads key approval from the interactive terminal without `-y`, and the packages are looked up in the synchronized metadata, because XBPS also reports success when a repository is unreachable. If the key is declined or the packages are unavailable, the script removes the repository file it has just added (a declined key would block every later install) and continues without Noctalia. A repository that was already configured is never modified; the script explains the problem instead. Declining the repository keeps Niri from the official repositories and skips Noctalia, its greeter and greetd integration. Umbriel is only available from UniversalRepository, so it is skipped too; if it was the only desktop selected, the script stops because nothing is left to install. The same prompt is simulated in `--dry-run` without writing a repository file.
+Choosing Noctalia or Umbriel asks once, explicitly, before adding that repository. Declining it skips both, as well as the greeter and its greetd integration, and keeps the rest of the selection; if nothing is left, the script asks for the desktops again.
 
-An existing active `repository=` entry for `https://universalrepo.pages.dev/void`, or for the project's SourceForge address `https://sourceforge.net/projects/universalrepository/files/void` (with an optional trailing slash), is reused from `/etc/xbps.d/*.conf` or `/usr/share/xbps.d/*.conf`; no duplicate or new consent prompt is added. System files masked by an `/etc/xbps.d` file of the same name are ignored, as in XBPS. A different existing file at `/etc/xbps.d/10-universalrepository.conf` is preserved, and adding Noctalia is skipped with a warning. XBPS remains responsible for repository signature checks and key import prompts; it asks even with `-y`, so the script always connects it to the interactive terminal, also when piped into Bash.
+The repository is prepared right after the confirmation. `xbps-install -S` reads key approval from the interactive terminal without `-y`, and the packages are looked up in the synchronized metadata, because XBPS also reports success when a repository is unreachable. If the key is declined or none of the packages you chose is available, the script removes the repository file it has just added (a declined key would block every later install) and continues with the rest; if Umbriel was the only desktop, it stops because nothing is left to install. A repository that was already configured is never modified: if XBPS cannot use it, the script explains the problem and stops before installing anything. The same prompt is simulated in `--dry-run` without writing a repository file.
 
-This URL follows the [current Noctalia installation documentation](https://docs.noctalia.dev/noctalia/getting-started/installation/#void). If an active `repo.voiders.dev` entry is found, the script skips Noctalia with a migration warning, even when the new repository is also present. It does not delete or rewrite repository configuration. Back up and migrate the old entry manually before rerunning; changing repositories does not require updating installed packages.
+An existing active `repository=` entry for `https://universalrepo.pages.dev/void`, or for the project's SourceForge address `https://sourceforge.net/projects/universalrepository/files/void` (with an optional trailing slash), is reused from `/etc/xbps.d/*.conf` or `/usr/share/xbps.d/*.conf`; no duplicate or new consent prompt is added. System files masked by an `/etc/xbps.d` file of the same name are ignored, as in XBPS. A different existing file at `/etc/xbps.d/10-universalrepository.conf` is preserved, and Noctalia and Umbriel are skipped with a warning. XBPS remains responsible for repository signature checks and key import prompts; it asks even with `-y`, so the script always connects it to the interactive terminal, also when piped into Bash.
+
+This URL follows the [current Noctalia installation documentation](https://docs.noctalia.dev/noctalia/getting-started/installation/#void). If an active `repo.voiders.dev` entry is found, the script skips Noctalia and Umbriel with a migration warning, even when the new repository is also present. It does not delete or rewrite repository configuration. Back up and migrate the old entry manually before rerunning; changing repositories does not require updating installed packages.
 
 ### GPU drivers and Vulkan
 
@@ -78,7 +106,7 @@ PipeWire, WirePlumber and pipewire-pulse run **in the user session**, never as n
 
 PipeWire then launches WirePlumber and its PulseAudio interface in the documented order. Applications using PulseAudio or ALSA have their respective interfaces prepared.
 
-Plasma receives `~/.config/autostart/pipewire.desktop` linked to the packaged desktop file. New Niri configurations use `spawn-at-startup "pipewire"`; new Sway configurations include `/etc/sway/config`, bind `Mod+Return` and `Mod+d` to the installed Kitty and Fuzzel (the default config expects foot and wmenu), start PipeWire and import the Wayland environment into the D-Bus activation environment. New Umbriel configurations include the packaged `/usr/share/umbriel/config.toml` and start PipeWire and Noctalia through `autostart`. Existing compositor configurations are preserved with a reminder to integrate startup manually.
+Plasma receives `~/.config/autostart/pipewire.desktop` linked to the packaged desktop file. New Niri configurations use `spawn-at-startup "pipewire"`; new Sway configurations include `/etc/sway/config`, bind `Mod+Return` and `Mod+d` to the installed Kitty and Fuzzel (the default config expects foot and wmenu), start PipeWire and import the Wayland environment into the D-Bus activation environment; with Noctalia, they also start it and hide the bar of the default config. New Umbriel configurations include the packaged `/usr/share/umbriel/config.toml` and start PipeWire, and Noctalia when selected, through `autostart`. Existing compositor configurations are preserved with a reminder to integrate startup manually; if you add Noctalia later and a configuration does not mention it, the script prints the lines it needs.
 
 If `pulseaudio` is installed or a global audio service already exists, the script warns and skips adding automatic audio startup. Stop/remove PulseAudio and migrate global audio services manually before using PipeWire. Custom PipeWire configurations and conflicting links are preserved; reconcile their startup overrides manually. Missing required package examples also suppress automatic startup.
 
@@ -117,7 +145,7 @@ All selections include `xdg-desktop-portal` and `xdg-desktop-portal-gtk`. Backen
 
 NetworkManager remains optional. Installs `NetworkManager network-manager-applet`, adds the user to `network`, and enables system D-Bus before NetworkManager.
 
-Before enabling it, scans enabled runit entries for `dhcpcd`, `wpa_supplicant` (including interface-specific entries), `dhclient`, `udhcpc`, `iwd`, ConnMan and wicd. When conflicts exist, a separate explicit `y`/`Y` confirmation is required to stop/disable them. The warning explains that connectivity, including SSH, can drop and that new connection settings may be needed.
+Before enabling it, scans enabled runit entries for `dhcpcd`, `wpa_supplicant` (including interface-specific entries), `dhclient`, `udhcpc`, `iwd`, ConnMan and wicd. When conflicts exist, a separate explicit confirmation is required to stop/disable them, and the summary lists them. The warning explains that connectivity, including SSH, can drop and that new connection settings may be needed.
 
 Downloads finish before migration. Only service symlinks are removed, after `sv down` succeeds; package/configuration files remain. Declining preserves existing networking and skips NetworkManager. Custom service directories or a missing/custom NetworkManager/D-Bus entry require manual migration. A stop failure keeps the original service links, attempts to restart any services already stopped, and aborts before enabling NetworkManager. A failure to create the NetworkManager service link attempts to restore the previous links and restart their services. A NetworkManager/D-Bus runit `down` flag also leaves the existing network in place. Repeat runs do not repeat the migration; dry runs only describe it.
 
@@ -129,7 +157,7 @@ Other global services enabled when present are `dbus`, the chosen session manage
 
 Existing files, custom symlinks (including dangling links), wallpapers and service entries are preserved. Identical files and expected symlinks are reused. New user configuration directories/files belong to the desktop user; existing trees are not recursively chowned. Installed packages are skipped. One backed-up migration is greetd's recognized, unmodified `agreety --cmd /bin/sh` default: when Noctalia is selected, it is backed up once as `config.toml.void-desktop-setup.bak` and its session is changed to `noctalia-greeter-session`. The packaged virtual terminal (`vt = 7`) is kept, because Void's agetty services own tty1–tty6; the script warns when greetd shares a terminal with an enabled agetty, as with the `vt = 1` written by earlier versions. A custom greetd file or an existing backup prevents automatic migration, with a warning and no new greetd service activation.
 
-The minimal new Niri configuration retains keyboard layout `es` and the Kitty/Fuzzel shortcuts. The new Umbriel configuration uses the same layout and adds `Mod+Shift+E` for Fuzzel to the packaged shortcuts, such as `Mod+Return` (Kitty), `Mod` alone (Noctalia launcher), `Mod+Q` (close window) and `Mod+Escape` (quit, after confirming with Enter). Accepted Noctalia starts with `noctalia --daemon` when its binary is available. The greeter uses the installed `noctalia-greeter-session` wrapper and an existing `_greeter` or `greeter` account. Its state directory and new `greeter.toml` are created with that account's ownership. Existing custom greeter settings remain untouched.
+The minimal new Niri configuration retains keyboard layout `es` and the Kitty/Fuzzel shortcuts. The new Umbriel configuration uses the same layout and adds `Mod+Shift+E` for Fuzzel to the packaged shortcuts, such as `Mod+Return` (Kitty), `Mod` alone (Noctalia launcher), `Mod+Q` (close window) and `Mod+Escape` (quit, after confirming with Enter). Without Noctalia, `Mod` alone opens Fuzzel and the volume keys use `wpctl`; the packaged media and brightness keys need Noctalia. In Niri, Noctalia starts with `noctalia --daemon` when its binary is available. The greeter uses the installed `noctalia-greeter-session` wrapper and an existing `_greeter` or `greeter` account. Its state directory and new `greeter.toml` are created with that account's ownership. Existing custom greeter settings remain untouched.
 
 For a fresh Noctalia profile, the bundled JPEG is installed in `/usr/share/backgrounds/` and selected through `~/.config/noctalia/00-void-desktop-setup.toml`. Existing TOML, legacy `settings.json`, or GUI-managed `~/.local/state/noctalia/settings.toml` prevent profile seeding and are preserved. The greeter receives the same image with `fill_mode = "crop"` and a complete Synced palette, required by Greeter 1.2.1. A comment-only packaged greeter file or the script's old minimal wallpaper settings can be upgraded once, with a `greeter.toml.void-desktop-setup.bak` backup; other settings and symlinks are preserved.
 
@@ -137,7 +165,7 @@ For a fresh Noctalia profile, the bundled JPEG is installed in `/usr/share/backg
 sudo ./void-desktop-setup.sh --dry-run
 ```
 
-Dry runs still collect choices/consent, read package/service state and report planned actions, but execute no modifying commands or file writes. When a package has not been installed, some service/example availability checks can only be resolved by a real installation.
+Dry runs still ask every question, including the final confirmation, read package/service state and report planned actions, but execute no modifying commands or file writes. When a package has not been installed, some service/example availability checks can only be resolved by a real installation.
 
 ### Tests and remaining validation
 
@@ -147,14 +175,14 @@ bash tests/mock-smoke-tests.sh
 shellcheck void-desktop-setup.sh tests/mock-smoke-tests.sh  # when installed
 ```
 
-The mock harness runs package, group and service commands as mocks, and real file operations only in temporary directories. Apply runs source the actual script and replace platform preflight checks; direct and stdin-fed dry runs exercise its normal entrypoint, including the executable bit and piped installation path. Scenarios cover Intel/AMD, multiple NVIDIA generations, unknown/mixed GPUs, each desktop, audio/Bluetooth/Vulkan, session alternatives, network consent/conflicts/failure, Noctalia consent/reuse, repository failures, custom files/links, repeated execution and dry-run snapshots. Input paths have timeouts so missing input cannot hang the suite.
+The mock harness runs package, group and service commands as mocks, and real file operations only in temporary directories. Apply runs source the actual script and replace platform preflight checks; direct and stdin-fed dry runs exercise its normal entrypoint, including the executable bit and piped installation path. Scenarios cover Intel/AMD, multiple NVIDIA generations, unknown/mixed GPUs, window manager and environment combinations, invalid answers and cancellation, audio/Bluetooth/Vulkan, session alternatives, network consent/conflicts/failure, Noctalia consent/reuse, repository failures, custom files/links, repeated execution and dry-run snapshots. Input paths have timeouts so missing input cannot hang the suite.
 
 The Niri + Noctalia path was installed in a Void live QEMU VM on 2026-10-04. On 2026-10-10, graphical greeter login, a Niri session with a user D-Bus bus, Noctalia, Kitty, and the bundled wallpaper in both the greeter and desktop were verified with KVM and VirtIO OpenGL. Generated configuration passed `niri validate` and `noctalia config validate`.
 
-Umbriel was checked on 2026-12-25, but not on Void: the generated configuration passed `umbriel config validate` (1.1.0), and in a QEMU VM with software rendering the packaged `start-umbriel` launched `pipewire` and Noctalia with a user D-Bus bus, applied the `es` layout and responded to the Kitty, Fuzzel, launcher and quit shortcuts. Repository setup (key accepted or declined, unreachable repository) was checked with real XBPS and local signed test repositories. Remaining checks include:
+Umbriel was checked on 2026-12-25, but not on Void: the generated configuration passed `umbriel config validate` (1.1.0), and in a QEMU VM with software rendering the packaged `start-umbriel` launched `pipewire` and Noctalia with a user D-Bus bus, applied the `es` layout and responded to the Kitty, Fuzzel, launcher and quit shortcuts; without Noctalia, the launcher and volume keys called Fuzzel and `wpctl`. Sway + Noctalia was also checked outside Void: headless Sway 1.12 started Noctalia 5.8.0 and hid its own bar. The questions, the summary and the repository setup (key accepted or declined, unreachable repository, cancelled) were checked on a real terminal with real XBPS and local signed test repositories. Remaining checks include:
 
 - XBPS availability for the target architecture/libc; NVIDIA DKMS against the actual kernel/headers, DRM/KMS and RTX 4060 Ti login. NVIDIA's nonfree packages are architecture/libc limited.
-- Umbriel installation and greeter login on an installed Void system; Niri/Sway/Plasma login, seat permissions, D-Bus activation, runtime directories and portal file dialogs/screensharing.
+- Umbriel and Sway + Noctalia installation and greeter login on an installed Void system; Niri/Sway/Plasma login, seat permissions, D-Bus activation, runtime directories and portal file dialogs/screensharing.
 - `wpctl status`; `pactl info` (install `pulseaudio-utils` for `pactl`); ALSA application audio; Bluetooth pairing and headset playback/microphone/profile switching.
 - Network migration, Wi-Fi credentials, reconnect behavior and restart/reboot persistence, using a local console.
 - Third-party Noctalia package layout, greeter user/permissions and session entries after a reboot on an installed Void system.
@@ -170,7 +198,7 @@ Nouveau fallback does not remove existing NVIDIA packages/blacklists or guarante
 - Void Handbook: [XBPS repositories](https://docs.voidlinux.org/xbps/repositories/index.html), [configuration precedence / changing mirrors](https://docs.voidlinux.org/xbps/repositories/mirrors/changing.html).
 - Official [Void package templates](https://github.com/void-linux/void-packages/tree/818cc6ea4ef4b9667e430270adc1451874053e11/srcpkgs) checked for current package names/subpackages, services and examples.
 - Niri: [important software / portals](https://niri-wm.github.io/niri/Important-Software.html), [session startup](https://niri-wm.github.io/niri/Getting-Started.html), [portal defaults](https://github.com/niri-wm/niri/blob/main/resources/niri-portals.conf).
-- Umbriel: [configuration](https://github.com/noctalia-dev/umbriel/blob/main/docs/user/configuration.md), [getting started](https://github.com/noctalia-dev/umbriel/blob/main/docs/user/getting-started.md) and [Noctalia settings for Umbriel](https://github.com/noctalia-dev/noctalia/blob/main/docs/user/compositor-settings/umbriel.mdx); [UniversalRepository](https://github.com/universalrepository/packages).
+- Umbriel: [configuration](https://github.com/noctalia-dev/umbriel/blob/main/docs/user/configuration.md), [getting started](https://github.com/noctalia-dev/umbriel/blob/main/docs/user/getting-started.md) and [Noctalia settings for Umbriel](https://github.com/noctalia-dev/noctalia/blob/main/docs/user/compositor-settings/umbriel.mdx) and [for Sway](https://github.com/noctalia-dev/noctalia/blob/main/docs/user/compositor-settings/sway-scroll.mdx); [UniversalRepository](https://github.com/universalrepository/packages).
 - Turnstile: [configuration syntax](https://github.com/chimera-linux/turnstile/blob/v0.1.11/turnstiled.conf.in), [boolean parser](https://github.com/chimera-linux/turnstile/blob/v0.1.11/src/cfg_utils.cc), matching the version in Void's package template.
 
 ### License and acknowledgments
@@ -181,7 +209,7 @@ See [LICENSE](LICENSE). Thanks to [Void Linux](https://voidlinux.org/), [Niri](h
 
 ## Español
 
-Script minimalista e interactivo de post-instalación de Void Linux: Niri + Noctalia opcional, Sway, KDE Plasma, Umbriel + Noctalia o todos ellos. Conserva `set -euo pipefail` y permite `--dry-run`.
+Script minimalista e interactivo de post-instalación de Void Linux. Eliges por separado el gestor de ventanas (Niri, Sway, Umbriel) y el entorno (Noctalia, KDE Plasma): Niri + Noctalia, Umbriel + Noctalia, varios a la vez o un gestor de ventanas solo. Conserva `set -euo pipefail` y permite `--dry-run`.
 
 ### Requisitos e instalación
 
@@ -203,17 +231,45 @@ Los prompts se leen de `/dev/tty`, incluso con el código canalizado a Bash. El 
 
 Para incluir el fondo, instala mediante Git y mantén `void-desktop-setup-default.jpg` junto al script. La orden canalizada solo descarga el script; si la imagen no está disponible localmente ni instalada previamente, se omite la configuración del fondo.
 
+### Preguntas y resumen
+
+Todas las preguntas van al principio, y el gestor de ventanas y el entorno se eligen por separado:
+
+| Pregunta | Opciones (uno o varios números) |
+| --- | --- |
+| Gestor de ventanas | `1` Niri, `2` Sway, `3` Umbriel |
+| Entorno | `1` Noctalia: barra, lanzador y paneles para los gestores de ventanas elegidos<br>`2` KDE Plasma: escritorio completo con su propio gestor de ventanas, en una sesión aparte |
+
+Por ejemplo, `1 3` y después `1` instala Niri + Noctalia y Umbriel + Noctalia, y eliges uno al iniciar sesión. Pulsa Enter para dejar una pregunta vacía: sin gestor de ventanas si solo quieres KDE Plasma, o sin entorno si solo quieres el gestor de ventanas. Para instalarlo todo, responde `1 2 3` y `1 2`. Noctalia necesita al menos un gestor de ventanas.
+
+Si una respuesta no es válida, se vuelve a preguntar. Después el script muestra lo que va a hacer y espera:
+
+```text
+Summary / Resumen
+  GPU:                                     Intel Corporation UHD Graphics 620
+  Window managers / Gestores de ventanas:  Niri, Umbriel
+  Environment / Entorno:                   Noctalia
+  Repository / Repositorio:                adds / añade UniversalRepository
+  Network / Red:                           unchanged / sin cambios
+
+  Start the installation? / ¿Empezar la instalación? (y/N):
+```
+
+En las preguntas de sí o no, Enter significa no, y `y` o `s` (también `yes`, `si`, `sí`) significa sí. Al cancelar no se instala nada y el script termina con código 1. El único paquete que puede instalarse antes es `pciutils`, si falta `lspci`, porque hace falta para detectar la GPU. Tras confirmar, la única pregunta que queda es si confías en la clave del repositorio añadido; XBPS la hace antes de descargar nada.
+
 ### Fuentes y consentimiento para Noctalia
 
 Niri, Sway y KDE (`kde-plasma`) usan paquetes oficiales de Void. Noctalia, Noctalia Greeter y [Umbriel](https://github.com/noctalia-dev/umbriel), el compositor Wayland propio de Noctalia, utilizan `https://universalrepo.pages.dev/void`: **repositorio de terceros no mantenido oficialmente por Void Linux**. Actualmente solo ofrece paquetes para x86_64 glibc.
 
-Las opciones con Noctalia instalan `dejavu-fonts-ttf` para poder dibujar texto en sistemas mínimos. Para las sesiones originales de Niri y Sway, crea `/usr/local/share/wayland-sessions/niri.desktop` y `sway.desktop`, que arrancan el compositor con `dbus-run-session` y proporcionan así un bus D-Bus de usuario al entrar desde el greeter. También se aplica a un compositor añadido en una ejecución posterior. La sesión del paquete de Umbriel (`start-umbriel`) ya inicia su propio bus de usuario. Se conservan las entradas locales existentes y las órdenes de inicio personalizadas.
+Siempre se instala `dejavu-fonts-ttf`, porque un sistema mínimo puede no tener ninguna fuente para la terminal, el lanzador o Noctalia. Cuando está instalado Noctalia Greeter, el script crea para las sesiones originales de Niri y Sway `/usr/local/share/wayland-sessions/niri.desktop` y `sway.desktop`, que arrancan el compositor con `dbus-run-session` y proporcionan así un bus D-Bus de usuario al entrar desde el greeter. También se aplica a un compositor añadido en una ejecución posterior. La sesión del paquete de Umbriel (`start-umbriel`) ya inicia su propio bus de usuario. Se conservan las entradas locales existentes y las órdenes de inicio personalizadas.
 
-Al seleccionar Niri + Noctalia, Umbriel + Noctalia o todos los escritorios, se solicita una sola vez consentimiento explícito antes de añadirlo. Solo `y`/`Y` acepta. Antes de instalar Noctalia, un `xbps-install -S` separado lee la aprobación de claves desde el terminal interactivo sin `-y` y después se buscan los paquetes en los metadatos sincronizados, porque XBPS también termina sin error cuando un repositorio no responde. Si se rechaza la clave o los paquetes no están disponibles, el script elimina el archivo de repositorio que acaba de añadir (una clave rechazada bloquearía cualquier instalación posterior) y continúa sin Noctalia. Un repositorio que ya estuviera configurado nunca se modifica; solo se explica el problema. Rechazar el repositorio mantiene Niri desde los repositorios oficiales y omite Noctalia, su greeter y la integración greetd. Umbriel solo está en UniversalRepository, así que también se omite; si era el único escritorio elegido, el script se detiene porque no queda nada que instalar. `--dry-run` simula la misma decisión sin escribir archivos.
+Al elegir Noctalia o Umbriel se solicita una sola vez consentimiento explícito antes de añadirlo. Rechazarlo omite ambos, además del greeter y su integración con greetd, y mantiene el resto de la selección; si no queda nada, se vuelven a preguntar los escritorios.
 
-Si ya existe una entrada `repository=` activa para `https://universalrepo.pages.dev/void`, o para la dirección del proyecto en SourceForge `https://sourceforge.net/projects/universalrepository/files/void` (con barra final opcional), en `/etc/xbps.d/*.conf` o `/usr/share/xbps.d/*.conf`, se reutiliza sin duplicarla ni repetir la confirmación. Se ignoran archivos del sistema anulados por un archivo con el mismo nombre en `/etc/xbps.d`, como hace XBPS. Un archivo distinto existente en `/etc/xbps.d/10-universalrepository.conf` se conserva: se avisa y se omite Noctalia. XBPS sigue comprobando las firmas y solicitando la importación de claves; pregunta incluso con `-y`, así que el script siempre lo conecta al terminal interactivo, también en la instalación canalizada.
+El repositorio se prepara justo después de confirmar. `xbps-install -S` lee la aprobación de claves desde el terminal interactivo sin `-y` y después se buscan los paquetes en los metadatos sincronizados, porque XBPS también termina sin error cuando un repositorio no responde. Si se rechaza la clave o no está disponible ninguno de los paquetes elegidos, el script elimina el archivo de repositorio que acaba de añadir (una clave rechazada bloquearía cualquier instalación posterior) y continúa con el resto; si Umbriel era el único escritorio, se detiene porque no queda nada que instalar. Un repositorio que ya estuviera configurado nunca se modifica: si XBPS no puede usarlo, el script explica el problema y se detiene antes de instalar nada. `--dry-run` simula la misma decisión sin escribir archivos.
 
-Esta URL sigue la [documentación actual de instalación de Noctalia](https://docs.noctalia.dev/noctalia/getting-started/installation/#void). Si se encuentra una entrada activa de `repo.voiders.dev`, el script omite Noctalia y solicita migrarla, incluso si también está presente el repositorio nuevo. No borra ni reescribe configuraciones de repositorios. Haz una copia y migra la entrada antigua manualmente antes de repetir la ejecución; cambiar de repositorio no requiere actualizar paquetes instalados.
+Si ya existe una entrada `repository=` activa para `https://universalrepo.pages.dev/void`, o para la dirección del proyecto en SourceForge `https://sourceforge.net/projects/universalrepository/files/void` (con barra final opcional), en `/etc/xbps.d/*.conf` o `/usr/share/xbps.d/*.conf`, se reutiliza sin duplicarla ni repetir la confirmación. Se ignoran archivos del sistema anulados por un archivo con el mismo nombre en `/etc/xbps.d`, como hace XBPS. Un archivo distinto existente en `/etc/xbps.d/10-universalrepository.conf` se conserva: se avisa y se omiten Noctalia y Umbriel. XBPS sigue comprobando las firmas y solicitando la importación de claves; pregunta incluso con `-y`, así que el script siempre lo conecta al terminal interactivo, también en la instalación canalizada.
+
+Esta URL sigue la [documentación actual de instalación de Noctalia](https://docs.noctalia.dev/noctalia/getting-started/installation/#void). Si se encuentra una entrada activa de `repo.voiders.dev`, el script omite Noctalia y Umbriel y solicita migrarla, incluso si también está presente el repositorio nuevo. No borra ni reescribe configuraciones de repositorios. Haz una copia y migra la entrada antigua manualmente antes de repetir la ejecución; cambiar de repositorio no requiere actualizar paquetes instalados.
 
 ### Drivers y Vulkan
 
@@ -250,7 +306,7 @@ PipeWire, WirePlumber y pipewire-pulse funcionan **en la sesión del usuario**; 
 
 PipeWire inicia WirePlumber y la interfaz PulseAudio en el orden recomendado. Quedan preparadas las interfaces para aplicaciones PulseAudio y ALSA.
 
-En Plasma se enlaza `~/.config/autostart/pipewire.desktop` al archivo del paquete. Las configuraciones nuevas de Niri usan `spawn-at-startup "pipewire"`. Las nuevas de Sway incluyen `/etc/sway/config`, asignan `Mod+Return` y `Mod+d` a Kitty y Fuzzel, que sí se instalan (la configuración original espera foot y wmenu), arrancan PipeWire e importan el entorno Wayland a D-Bus. Las nuevas de Umbriel incluyen `/usr/share/umbriel/config.toml`, del paquete, y arrancan PipeWire y Noctalia mediante `autostart`. Si ya hay configuración del compositor, se conserva y se avisa para integrar el arranque manualmente.
+En Plasma se enlaza `~/.config/autostart/pipewire.desktop` al archivo del paquete. Las configuraciones nuevas de Niri usan `spawn-at-startup "pipewire"`. Las nuevas de Sway incluyen `/etc/sway/config`, asignan `Mod+Return` y `Mod+d` a Kitty y Fuzzel, que sí se instalan (la configuración original espera foot y wmenu), arrancan PipeWire e importan el entorno Wayland a D-Bus; con Noctalia, además lo arrancan y ocultan la barra de la configuración original. Las nuevas de Umbriel incluyen `/usr/share/umbriel/config.toml`, del paquete, y arrancan mediante `autostart` PipeWire y, si se ha elegido, Noctalia. Si ya hay configuración del compositor, se conserva y se avisa para integrar el arranque manualmente; si añades Noctalia más tarde y esa configuración no lo menciona, el script muestra las líneas que necesita.
 
 Si está instalado `pulseaudio` o existe un servicio global de audio, se avisa y se omite añadir arranque automático. Detén/desinstala PulseAudio y migra los servicios globales manualmente antes de usar PipeWire. Las configuraciones personalizadas y enlaces diferentes se conservan y pueden necesitar reconciliación. Si faltan los ejemplos de paquetes necesarios, también se omite el arranque automático.
 
@@ -289,7 +345,7 @@ Siempre se instalan `xdg-desktop-portal` y `xdg-desktop-portal-gtk`. Solo se añ
 
 NetworkManager es opcional. Se instalan `NetworkManager network-manager-applet`, se añade el usuario a `network` y se activa D-Bus antes de NetworkManager.
 
-Se buscan entradas runit activadas de `dhcpcd`, `wpa_supplicant` (incluidas variantes por interfaz), `dhclient`, `udhcpc`, `iwd`, ConnMan y wicd. Si existen conflictos, se exige confirmación independiente `y`/`Y` antes de detenerlos/desactivarlos. Se advierte de que puede cortarse la conexión, incluido SSH, y de que habrá que configurar la conexión nueva.
+Se buscan entradas runit activadas de `dhcpcd`, `wpa_supplicant` (incluidas variantes por interfaz), `dhclient`, `udhcpc`, `iwd`, ConnMan y wicd. Si existen conflictos, se exige una confirmación independiente antes de detenerlos/desactivarlos y el resumen los enumera. Se advierte de que puede cortarse la conexión, incluido SSH, y de que habrá que configurar la conexión nueva.
 
 Las descargas terminan antes de migrar. Solo se eliminan enlaces de servicio tras completar `sv down`; los paquetes/configuraciones permanecen. Rechazar conserva la red existente y omite NetworkManager. Directorios de servicio personalizados o entradas ausentes/personalizadas de NetworkManager/D-Bus requieren migración manual. Un fallo al detener conserva los enlaces originales, intenta reiniciar los servicios ya detenidos y aborta antes de activar NetworkManager. Si falla la creación del enlace de NetworkManager, se intenta restaurar los enlaces anteriores y reiniciar sus servicios. Un archivo runit `down` de NetworkManager/D-Bus también conserva la red existente. La segunda ejecución no repite la migración y `--dry-run` solo la describe.
 
@@ -301,7 +357,7 @@ Los demás servicios globales son `dbus`, el gestor de sesiones elegido, `blueto
 
 Se conservan archivos, enlaces personalizados (incluidos los rotos), wallpapers y entradas de servicio. Los archivos idénticos y enlaces esperados se reutilizan. Los nuevos archivos/directorios de usuario pertenecen al usuario de escritorio; no se hace `chown` recursivo de árboles existentes. Se omiten paquetes ya instalados. Una migración con copia de respaldo es la configuración predeterminada reconocible de greetd (`agreety --cmd /bin/sh`): al elegir Noctalia, se guarda una copia única `config.toml.void-desktop-setup.bak` y se cambia su sesión a `noctalia-greeter-session`. Se mantiene la terminal virtual del paquete (`vt = 7`), porque los servicios agetty de Void ocupan tty1–tty6; se avisa si greetd comparte terminal con un agetty activado, como ocurre con el `vt = 1` que escribían versiones anteriores. Una configuración personalizada o una copia ya existente impiden la migración automática; se avisa y no se activa un servicio greetd nuevo.
 
-La configuración mínima nueva de Niri mantiene teclado `es` y atajos Kitty/Fuzzel. La nueva de Umbriel usa el mismo teclado y añade `Mod+Shift+E` para Fuzzel a los atajos del paquete, como `Mod+Return` (Kitty), `Mod` solo (lanzador de Noctalia), `Mod+Q` (cerrar ventana) y `Mod+Escape` (salir, confirmando con Enter). Al aceptar Noctalia, se arranca con `noctalia --daemon` si existe el binario. El greeter utiliza `noctalia-greeter-session` y una cuenta `_greeter` o `greeter` existente. El directorio de estado y el nuevo `greeter.toml` se crean con su propietario; las configuraciones personalizadas se conservan.
+La configuración mínima nueva de Niri mantiene teclado `es` y atajos Kitty/Fuzzel. La nueva de Umbriel usa el mismo teclado y añade `Mod+Shift+E` para Fuzzel a los atajos del paquete, como `Mod+Return` (Kitty), `Mod` solo (lanzador de Noctalia), `Mod+Q` (cerrar ventana) y `Mod+Escape` (salir, confirmando con Enter). Sin Noctalia, al pulsar únicamente `Mod` se abre Fuzzel y las teclas de volumen usan `wpctl`; las teclas multimedia y de brillo del paquete necesitan Noctalia. En Niri, Noctalia arranca con `noctalia --daemon` si existe el binario. El greeter utiliza `noctalia-greeter-session` y una cuenta `_greeter` o `greeter` existente. El directorio de estado y el nuevo `greeter.toml` se crean con su propietario; las configuraciones personalizadas se conservan.
 
 Para un perfil nuevo de Noctalia, se instala el JPEG incluido en `/usr/share/backgrounds/` y se selecciona mediante `~/.config/noctalia/00-void-desktop-setup.toml`. Si ya hay archivos TOML, el antiguo `settings.json` o ajustes de la interfaz en `~/.local/state/noctalia/settings.toml`, se conservan y no se añade esa configuración. El greeter recibe la misma imagen con `fill_mode = "crop"` y una paleta Synced completa, necesaria en Greeter 1.2.1. Un archivo del paquete con solo comentarios o la configuración mínima del fondo generada por versiones anteriores del script se actualizan una vez, con copia `greeter.toml.void-desktop-setup.bak`; otras configuraciones y enlaces se conservan.
 
@@ -309,7 +365,7 @@ Para un perfil nuevo de Noctalia, se instala el JPEG incluido en `/usr/share/bac
 sudo ./void-desktop-setup.sh --dry-run
 ```
 
-El modo de simulación sigue recogiendo opciones/consentimiento y leyendo el estado de paquetes/servicios, pero no ejecuta órdenes que modifiquen el sistema ni escribe archivos. Si un paquete todavía no está instalado, algunas comprobaciones de disponibilidad de servicios/ejemplos solo se pueden resolver con una instalación real.
+El modo de simulación hace todas las preguntas, incluida la confirmación final, y lee el estado de paquetes/servicios, pero no ejecuta órdenes que modifiquen el sistema ni escribe archivos. Si un paquete todavía no está instalado, algunas comprobaciones de disponibilidad de servicios/ejemplos solo se pueden resolver con una instalación real.
 
 ### Tests y validación pendiente
 
@@ -319,14 +375,14 @@ bash tests/mock-smoke-tests.sh
 shellcheck void-desktop-setup.sh tests/mock-smoke-tests.sh  # si está instalado
 ```
 
-El harness simula paquetes, grupos y servicios; las operaciones reales de archivos quedan en directorios temporales. Las ejecuciones de aplicación cargan el script real y sustituyen las comprobaciones de plataforma; los dry runs directos y por entrada estándar prueban la entrada normal, incluido el permiso de ejecución y la instalación canalizada. Se cubren Intel/AMD, generaciones NVIDIA, GPU desconocidas/mezcladas, cada escritorio, audio/Bluetooth/Vulkan, alternativas de sesión, red/conflictos/consentimiento/fallos, Noctalia, fallos del repositorio, configuraciones/enlaces personalizados, segunda ejecución y snapshots de dry run. Las entradas tienen timeout para evitar bloqueos.
+El harness simula paquetes, grupos y servicios; las operaciones reales de archivos quedan en directorios temporales. Las ejecuciones de aplicación cargan el script real y sustituyen las comprobaciones de plataforma; los dry runs directos y por entrada estándar prueban la entrada normal, incluido el permiso de ejecución y la instalación canalizada. Se cubren Intel/AMD, generaciones NVIDIA, GPU desconocidas/mezcladas, combinaciones de gestor de ventanas y entorno, respuestas no válidas y cancelación, audio/Bluetooth/Vulkan, alternativas de sesión, red/conflictos/consentimiento/fallos, Noctalia, fallos del repositorio, configuraciones/enlaces personalizados, segunda ejecución y snapshots de dry run. Las entradas tienen timeout para evitar bloqueos.
 
 La ruta Niri + Noctalia se instaló en una VM live de Void con QEMU el 2026-10-04. El 2026-10-10 se verificaron el acceso gráfico, la sesión Niri con D-Bus de usuario, Noctalia, Kitty y el fondo incluido tanto en el greeter como en el escritorio, con KVM y VirtIO OpenGL. La configuración generada pasó `niri validate` y `noctalia config validate`.
 
-Umbriel se comprobó el 2026-12-25, pero no en Void: la configuración generada pasó `umbriel config validate` (1.1.0) y, en una VM de QEMU con renderizado por software, el `start-umbriel` del paquete lanzó `pipewire` y Noctalia con un bus D-Bus de usuario, aplicó el teclado `es` y respondió a los atajos de Kitty, Fuzzel, lanzador y salir. La configuración del repositorio (clave aceptada o rechazada, repositorio inaccesible) se comprobó con XBPS real y repositorios locales firmados de prueba. Queda por comprobar:
+Umbriel se comprobó el 2026-12-25, pero no en Void: la configuración generada pasó `umbriel config validate` (1.1.0) y, en una VM de QEMU con renderizado por software, el `start-umbriel` del paquete lanzó `pipewire` y Noctalia con un bus D-Bus de usuario, aplicó el teclado `es` y respondió a los atajos de Kitty, Fuzzel, lanzador y salir; sin Noctalia, el lanzador y las teclas de volumen llamaron a Fuzzel y `wpctl`. Sway + Noctalia también se comprobó fuera de Void: Sway 1.12, sin pantalla física, arrancó Noctalia 5.8.0 y ocultó su propia barra. Las preguntas, el resumen y la configuración del repositorio (clave aceptada o rechazada, repositorio inaccesible, cancelación) se comprobaron en un terminal real con XBPS real y repositorios locales firmados de prueba. Queda por comprobar:
 
 - Paquetes XBPS para arquitectura/libc objetivo; DKMS NVIDIA con kernel/headers reales, DRM/KMS y login en RTX 4060 Ti. Los paquetes NVIDIA nonfree tienen restricciones de arquitectura/libc.
-- Instalación de Umbriel y acceso desde el greeter en un Void instalado; login Niri/Sway/Plasma, permisos del seat, D-Bus, runtime y diálogos/screencasting de portales.
+- Instalación de Umbriel y de Sway + Noctalia y acceso desde el greeter en un Void instalado; login Niri/Sway/Plasma, permisos del seat, D-Bus, runtime y diálogos/screencasting de portales.
 - `wpctl status`, `pactl info` (`pactl` requiere `pulseaudio-utils`), aplicaciones ALSA, emparejamiento Bluetooth y reproducción/micrófono/cambio de perfiles de auriculares.
 - Migración de red, credenciales Wi-Fi, reconexión y persistencia tras reiniciar, desde consola local.
 - Paquetes Noctalia de terceros, usuario/permisos del greeter y entradas de sesión tras reiniciar un Void instalado en disco.

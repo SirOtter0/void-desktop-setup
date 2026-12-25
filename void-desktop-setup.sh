@@ -55,13 +55,20 @@ CURRENT_USER=""
 CURRENT_HOME=""
 GPU=""
 
+# Window managers / Gestores de ventanas
 WANTS_NIRI=false
-WANTS_NOCTALIA=false
 WANTS_SWAY=false
-WANTS_KDE=false
 WANTS_UMBRIEL=false
+# Environment / Entorno
+WANTS_NOCTALIA=false
+WANTS_KDE=false
+WANTS_NETWORKMANAGER=false
+ADD_REPO=false
+EXISTING_REPO=""
+CHOICES=()
+NETWORK_CONFLICTS=()
+declare -A NETWORK_CONFLICT_TARGETS=()
 NETWORKMANAGER_SELECTED=false
-NOCTALIA_READY=false
 GREETER_CONFIGURED=false
 NVIDIA_DRIVER=""
 SESSION_SERVICES=()
@@ -185,18 +192,44 @@ read_line_from_tty() {
         log_error "Error: Se requiere entrada interactiva y $TTY_INPUT no es legible"
         exit 1
     fi
-    IFS= read -r __result_ref <&"$TTY_FD"
-}
-
-read_array_from_tty() {
-    local __result_var="$1"
-    local -n __result_ref="$__result_var"
-    if [[ -z "$TTY_FD" ]]; then
-        log_error "Error: Interactive input is required and $TTY_INPUT is not readable"
-        log_error "Error: Se requiere entrada interactiva y $TTY_INPUT no es legible"
+    # Questions repeat until the answer is valid, so the end of the input must stop here.
+    if ! IFS= read -r __result_ref <&"$TTY_FD"; then
+        echo ""
+        log_error "Error: Input ended before every question was answered"
+        log_error "Error: La entrada terminó antes de responder a todas las preguntas"
         exit 1
     fi
-    read -r -a __result_ref <&"$TTY_FD"
+}
+
+# Reads option numbers from 1 to $1 into CHOICES. An empty line means none.
+ask_numbers() {
+    local max="$1" line option
+    while true; do
+        printf '  > '
+        read_line_from_tty line
+        read -r -a CHOICES <<< "$line"
+        for option in "${CHOICES[@]}"; do
+            if [[ "$option" != [1-9] || "$option" -gt "$max" ]]; then
+                log_warn "  \"$option\" is not an option, try again / no es una opción, prueba otra vez"
+                continue 2
+            fi
+        done
+        return 0
+    done
+}
+
+# Enter means no. Every question is also in Spanish, so a Spanish yes is valid too.
+ask_yes_no() {
+    local answer
+    while true; do
+        printf '  %s (y/N): ' "$1"
+        read_line_from_tty answer
+        case "${answer,,}" in
+            y|yes|s|si|sí) return 0 ;;
+            ''|n|no) return 1 ;;
+        esac
+        log_warn "  \"$answer\": answer y or n / responde y o n"
+    done
 }
 
 install_packages() {
@@ -303,8 +336,28 @@ resolve_desktop_user() {
     log_ok "Home detected / Home detectado: $CURRENT_HOME"
 }
 
-configure_noctalia_repo() {
-    local conf local_repo_dir existing_repo=""
+has_window_manager() {
+    $WANTS_NIRI || $WANTS_SWAY || $WANTS_UMBRIEL
+}
+
+# Drops Noctalia or Umbriel when it cannot be installed; the caller explains why.
+drop_choice() {
+    local -n choice="WANTS_${1^^}"
+    if $choice; then
+        choice=false
+        log_warn "→ $1 skipped / omitido"
+    fi
+}
+
+# Noctalia and Umbriel only exist in UniversalRepository.
+ask_repository() {
+    ADD_REPO=false
+    EXISTING_REPO=""
+    if ! $WANTS_NOCTALIA && ! $WANTS_UMBRIEL; then
+        return 0
+    fi
+
+    local conf local_repo_dir
     local_repo_dir="$(dirname "$NOCTALIA_REPO_CONF")"
     for conf in "$local_repo_dir"/*.conf "$XBPS_SYSTEM_REPO_DIR"/*.conf; do
         # XBPS ignores a system config when /etc/xbps.d contains the same filename.
@@ -314,44 +367,77 @@ configure_noctalia_repo() {
         if [[ -f "$conf" ]] && grep -Eq '^[[:space:]]*repository=https://repo\.voiders\.dev(/[^[:space:]#]*)?([[:space:]]*(#.*)?)?$' "$conf"; then
             log_warn "→ Legacy repo.voiders.dev entry found / repositorio antiguo detectado: $conf"
             log_warn "→ Migrate the repository manually before installing Noctalia / migra el repositorio antes de instalar Noctalia"
-            return 1
+            drop_choice Noctalia
+            drop_choice Umbriel
+            return 0
         fi
         if [[ -f "$conf" ]] && grep -Eq '^[[:space:]]*repository=https://(universalrepo\.pages\.dev|sourceforge\.net/projects/universalrepository/files)/void/?([[:space:]]*(#.*)?)?$' "$conf"; then
-            existing_repo="$conf"
+            EXISTING_REPO="$conf"
         fi
     done
-    if [[ -n "$existing_repo" ]]; then
-        log_info "→ UniversalRepository already configured / ya configurado: $existing_repo"
-        # Settle a pending key approval before deciding whether Noctalia can be installed.
-        if ! run_cmd xbps-install -S <&"$TTY_FD"; then
-            log_error "→ XBPS cannot use $existing_repo; every install fails until its key is accepted or that file is removed"
-            log_error "→ XBPS no puede usar $existing_repo; toda instalación fallará hasta aceptar su clave o eliminar ese archivo"
-            return 1
-        fi
-        packages_available noctalia noctalia-greeter
-        return $?
-    fi
-    log_warn "Noctalia and Umbriel use UniversalRepository (https://universalrepo.pages.dev/void): a third-party repository NOT maintained by Void Linux."
-    log_warn "Noctalia y Umbriel usan UniversalRepository (https://universalrepo.pages.dev/void): repositorio de terceros NO mantenido oficialmente por Void Linux."
-    echo "  Add this third-party repository? / ¿Añadir este repositorio de terceros? (y/N):"
-    local accept_repo
-    read_line_from_tty accept_repo
-    if [[ "$accept_repo" != "y" && "$accept_repo" != "Y" ]]; then
-        log_warn "→ Noctalia skipped / omitido; only official Void packages will be used / solo se usarán paquetes oficiales de Void"
-        return 1
+    if [[ -n "$EXISTING_REPO" ]]; then
+        return 0
     fi
     if [[ -e "$NOCTALIA_REPO_CONF" || -L "$NOCTALIA_REPO_CONF" ]]; then
         log_warn "→ Preserving $NOCTALIA_REPO_CONF; configure the repository manually"
-        return 1
+        drop_choice Noctalia
+        drop_choice Umbriel
+        return 0
     fi
-    write_file "$NOCTALIA_REPO_CONF" <<'EOF_REPO' || return 1
+
+    echo ""
+    log_warn "Noctalia and Umbriel use UniversalRepository (https://universalrepo.pages.dev/void): a third-party repository NOT maintained by Void Linux."
+    log_warn "Noctalia y Umbriel usan UniversalRepository (https://universalrepo.pages.dev/void): repositorio de terceros NO mantenido oficialmente por Void Linux."
+    if ask_yes_no "Add this third-party repository? / ¿Añadir este repositorio de terceros?"; then
+        ADD_REPO=true
+    else
+        drop_choice Noctalia
+        drop_choice Umbriel
+    fi
+}
+
+prepare_repository() {
+    log_step "[1/8] Preparing repositories / Preparando repositorios..."
+    if ! $WANTS_NOCTALIA && ! $WANTS_UMBRIEL; then
+        log_info "→ No extra repository needed / No hace falta ningún repositorio adicional"
+        return 0
+    fi
+    if $ADD_REPO; then
+        write_file "$NOCTALIA_REPO_CONF" <<'EOF_REPO'
 repository=https://universalrepo.pages.dev/void
 EOF_REPO
-    if ! run_cmd xbps-install -S <&"$TTY_FD" || ! packages_available noctalia noctalia-greeter; then
+    fi
+
+    # Goes before any download: XBPS asks here whether to trust a key it does not know yet.
+    if run_cmd xbps-install -S <&"$TTY_FD"; then
+        if $WANTS_NOCTALIA && ! packages_available noctalia noctalia-greeter; then
+            drop_choice Noctalia
+        fi
+        if $WANTS_UMBRIEL && ! packages_available umbriel xdg-desktop-portal-umbriel; then
+            drop_choice Umbriel
+        fi
+    elif $ADD_REPO; then
+        drop_choice Noctalia
+        drop_choice Umbriel
+    else
+        log_error "→ XBPS cannot use $EXISTING_REPO; every install fails until its key is accepted or that file is removed"
+        log_error "→ XBPS no puede usar $EXISTING_REPO; toda instalación fallará hasta aceptar su clave o eliminar ese archivo"
+        exit 1
+    fi
+    if $WANTS_NOCTALIA && ! has_window_manager; then
+        log_warn "→ No window manager left for Noctalia / No queda ningún gestor de ventanas para Noctalia"
+        drop_choice Noctalia
+    fi
+
+    if $ADD_REPO && ! $WANTS_NOCTALIA && ! $WANTS_UMBRIEL; then
         # Leaving it configured with a declined key would block every later install.
         run_cmd rm -- "$NOCTALIA_REPO_CONF"
-        log_warn "→ UniversalRepository not usable; $NOCTALIA_REPO_CONF removed, Noctalia skipped / no utilizable; archivo eliminado, Noctalia omitido"
-        return 1
+        log_warn "→ UniversalRepository not usable; $NOCTALIA_REPO_CONF removed / no utilizable; archivo eliminado"
+    fi
+    if ! has_window_manager && ! $WANTS_KDE; then
+        log_error "Error: Umbriel was the only window manager selected; nothing left to install"
+        log_error "Error: Umbriel era el único gestor de ventanas elegido; no queda nada que instalar"
+        exit 1
     fi
 }
 
@@ -423,7 +509,8 @@ print_header() {
 }
 
 detect_gpu() {
-    log_step "[1/8] Detecting GPU(s) / Detectando GPU(s)..."
+    echo ""
+    log_step "GPU"
 
     local gpu_lines=()
     if have_cmd lspci; then
@@ -443,12 +530,6 @@ detect_gpu() {
 
     if [[ "$gpu_count" -eq 0 ]]; then
         log_warn "⚠️  WARNING / ADVERTENCIA: No GPUs detected"
-        echo "  Continue anyway? (y/n) / ¿Continuar de todos modos? (y/n):"
-        local continue_anyway
-        read_line_from_tty continue_anyway
-        if [[ "$continue_anyway" != "y" && "$continue_anyway" != "Y" ]]; then
-            exit 1
-        fi
         GPU=""
         return 0
     fi
@@ -462,12 +543,14 @@ detect_gpu() {
         echo "  1) Dedicated GPU (NVIDIA/AMD) / GPU dedicada"
         echo "  2) Integrated GPU (Intel/AMD) / GPU integrada"
         echo "  3) Both (hybrid/PRIME) / Ambas (híbrido)"
-        echo ""
 
-        local gpu_choice
-        read_line_from_tty gpu_choice
+        ask_numbers 3
+        while [[ ${#CHOICES[@]} -ne 1 ]]; do
+            log_warn "  Choose one number / Elige un número"
+            ask_numbers 3
+        done
 
-        case "$gpu_choice" in
+        case "${CHOICES[0]}" in
             1)
                 local gpu_line
                 for gpu_line in "${gpu_lines[@]}"; do
@@ -494,15 +577,10 @@ detect_gpu() {
             3)
                 selected_gpu="$(printf '%s\n' "${gpu_lines[@]}")"
                 ;;
-            *)
-                log_warn "Invalid GPU option, using first detected GPU / Opción inválida, usando la primera GPU"
-                ;;
         esac
     fi
 
     GPU="$selected_gpu"
-    echo "  Using / Usando: $GPU"
-    echo ""
 }
 
 nvidia_driver_for_gpu() {
@@ -615,78 +693,125 @@ EOF_INTEL_MODERN
     install_packages mesa-dri vulkan-loader
 }
 
-select_shells() {
-    log_step "[3/8] Select shells to install / Selecciona shells a instalar:"
-    echo ""
-    echo "  1) Niri + Noctalia (requires UniversalRepository)"
-    echo "  2) Sway"
-    echo "  3) KDE Plasma (Wayland)"
-    echo "  4) Umbriel + Noctalia (requires UniversalRepository)"
-    echo "  5) Multiple / Múltiples (install all)"
-    echo ""
-    echo -e "${YELLOW}Enter numbers separated by space (e.g. 1 3 4):${NC}"
-    echo -e "${YELLOW}Introduce números separados por espacio (ej. 1 3 4):${NC}"
+ask_desktops() {
+    local option
+    while true; do
+        WANTS_NIRI=false
+        WANTS_SWAY=false
+        WANTS_UMBRIEL=false
+        WANTS_NOCTALIA=false
+        WANTS_KDE=false
 
-    local shell_selection=()
-    read_array_from_tty shell_selection
+        echo ""
+        log_step "Window manager / Gestor de ventanas"
+        echo "  1) Niri"
+        echo "  2) Sway"
+        echo "  3) Umbriel (UniversalRepository)"
+        echo "  Numbers separated by spaces; Enter = none, if you only want KDE Plasma"
+        echo "  Números separados por espacios; Enter = ninguno, si solo quieres KDE Plasma"
+        ask_numbers 3
+        for option in "${CHOICES[@]}"; do
+            case "$option" in
+                1) WANTS_NIRI=true ;;
+                2) WANTS_SWAY=true ;;
+                3) WANTS_UMBRIEL=true ;;
+            esac
+        done
 
-    local selection
-    local valid=false
-    for selection in "${shell_selection[@]}"; do
-        case "$selection" in
-            1)
-                WANTS_NIRI=true
-                WANTS_NOCTALIA=true
-                valid=true
-                ;;
-            2)
-                WANTS_SWAY=true
-                valid=true
-                ;;
-            3)
-                WANTS_KDE=true
-                valid=true
-                ;;
-            4)
-                WANTS_UMBRIEL=true
-                WANTS_NOCTALIA=true
-                valid=true
-                ;;
-            5)
-                WANTS_NIRI=true
-                WANTS_NOCTALIA=true
-                WANTS_SWAY=true
-                WANTS_KDE=true
-                WANTS_UMBRIEL=true
-                valid=true
-                ;;
-            *)
-                log_warn "→ Skipping invalid option / Opción inválida: $selection"
-                ;;
-        esac
+        echo ""
+        log_step "Environment / Entorno"
+        echo "  1) Noctalia (UniversalRepository)"
+        echo "     Bar, launcher and panels for those window managers"
+        echo "     Barra, lanzador y paneles para esos gestores de ventanas"
+        echo "  2) KDE Plasma"
+        echo "     Full desktop with its own window manager, as a separate session"
+        echo "     Escritorio completo con su propio gestor de ventanas, en una sesión aparte"
+        echo "  Numbers separated by spaces; Enter = none"
+        echo "  Números separados por espacios; Enter = ninguno"
+        ask_numbers 2
+        for option in "${CHOICES[@]}"; do
+            case "$option" in
+                1) WANTS_NOCTALIA=true ;;
+                2) WANTS_KDE=true ;;
+            esac
+        done
+
+        if ! has_window_manager && $WANTS_NOCTALIA; then
+            log_warn "→ Noctalia needs a window manager; choose again / Noctalia necesita un gestor de ventanas; elige otra vez"
+            continue
+        fi
+        if ! has_window_manager && ! $WANTS_KDE; then
+            log_warn "→ Nothing selected; choose again / No has elegido nada; elige otra vez"
+            continue
+        fi
+
+        ask_repository
+        if has_window_manager || $WANTS_KDE; then
+            return 0
+        fi
+        log_warn "→ Nothing left to install without that repository; choose again"
+        log_warn "→ Sin ese repositorio no queda nada que instalar; elige otra vez"
     done
+}
 
-    if ! $valid; then
-        log_error "Error: No valid shell option selected"
-        log_error "Error: No se seleccionó una opción válida de shell"
-        exit 1
+join_names() {
+    local joined="" name
+    for name in "$@"; do
+        joined+="${joined:+, }$name"
+    done
+    echo "${joined:-none / ninguno}"
+}
+
+confirm_installation() {
+    local gpu="" line name
+    while IFS= read -r line; do
+        # Keep only the name: "00:02.0 VGA compatible controller [0300]: NAME [8086:5917] (rev 07)".
+        name="${line#*controller}"
+        name="${name#*: }"
+        gpu+="${gpu:+ + }${name% \[????:????\]*}"
+    done <<< "$GPU"
+
+    local window_managers=() environment=()
+    if $WANTS_NIRI; then window_managers+=(Niri); fi
+    if $WANTS_SWAY; then window_managers+=(Sway); fi
+    if $WANTS_UMBRIEL; then window_managers+=(Umbriel); fi
+    if $WANTS_NOCTALIA; then environment+=(Noctalia); fi
+    if $WANTS_KDE; then environment+=("KDE Plasma"); fi
+
+    local repository="unchanged / sin cambios" network="unchanged / sin cambios"
+    if $ADD_REPO; then
+        repository="adds / añade UniversalRepository"
+    fi
+    if $WANTS_NETWORKMANAGER; then
+        network="NetworkManager"
+        if [[ ${#NETWORK_CONFLICTS[@]} -gt 0 ]]; then
+            network+=" (stops / detiene: ${NETWORK_CONFLICTS[*]})"
+        fi
     fi
 
-    echo "  Installing selected shells / Instalando shells seleccionadas..."
+    echo ""
+    log_step "Summary / Resumen"
+    printf '  %-40s %s\n' \
+        "GPU:" "${gpu:-not detected, basic Mesa drivers / no detectada, Mesa básico}" \
+        "Window managers / Gestores de ventanas:" "$(join_names "${window_managers[@]}")" \
+        "Environment / Entorno:" "$(join_names "${environment[@]}")" \
+        "Repository / Repositorio:" "$repository" \
+        "Network / Red:" "$network"
+    echo ""
+    if ! ask_yes_no "Start the installation? / ¿Empezar la instalación?"; then
+        log_warn "→ Installation cancelled; none of this was installed / Instalación cancelada; no se ha instalado nada de esto"
+        exit 1
+    fi
+    echo ""
+}
+
+install_desktops() {
+    log_step "[3/8] Installing desktops / Instalando escritorios..."
 
     configure_session_management
     if $WANTS_NIRI; then
+        log_ok "→ Installing Niri"
         install_packages niri
-    fi
-    if $WANTS_NOCTALIA; then
-        if configure_noctalia_repo; then
-            # A base Void install may have no text fonts. Pango needs a usable
-            # family for the shell and greeter to render their first frame.
-            install_packages greetd noctalia noctalia-greeter dejavu-fonts-ttf
-            NOCTALIA_READY=true
-        else
-            WANTS_NOCTALIA=false
-        fi
     fi
 
     if $WANTS_SWAY; then
@@ -694,33 +819,24 @@ select_shells() {
         install_packages sway swaybg swaylock
     fi
 
+    if $WANTS_UMBRIEL; then
+        log_ok "→ Installing Umbriel"
+        install_packages umbriel
+    fi
+
+    if $WANTS_NOCTALIA; then
+        log_ok "→ Installing Noctalia"
+        install_packages greetd noctalia noctalia-greeter
+    fi
+
     if $WANTS_KDE; then
         log_ok "→ Installing KDE Plasma"
         install_packages kde-plasma
     fi
 
-    if $WANTS_UMBRIEL; then
-        if $NOCTALIA_READY && packages_available umbriel xdg-desktop-portal-umbriel; then
-            log_ok "→ Installing Umbriel"
-            install_packages umbriel
-        else
-            WANTS_UMBRIEL=false
-            log_warn "→ Umbriel skipped: it is only available from UniversalRepository / omitido: solo está en UniversalRepository"
-            if ! $WANTS_NIRI && ! $WANTS_SWAY && ! $WANTS_KDE; then
-                log_error "Error: Umbriel was the only desktop selected; nothing left to install"
-                log_error "Error: Umbriel era el único escritorio seleccionado; no queda nada que instalar"
-                exit 1
-            fi
-        fi
-    fi
-
-    echo ""
-    if $WANTS_NOCTALIA; then
-        log_info "ℹ️  Noctalia Greeter is configured only when Niri+Noctalia or Umbriel+Noctalia is selected."
-        log_info "ℹ️  Noctalia Greeter se configura solo cuando se selecciona Niri+Noctalia o Umbriel+Noctalia."
-    else
-        log_info "ℹ️  Noctalia Greeter is skipped for this selection."
-        log_info "ℹ️  Noctalia Greeter se omite para esta selección."
+    if ! $WANTS_NOCTALIA; then
+        log_info "ℹ️  Noctalia Greeter is configured only when Noctalia is selected."
+        log_info "ℹ️  Noctalia Greeter se configura solo cuando se selecciona Noctalia."
     fi
 }
 
@@ -846,26 +962,22 @@ EOF_NIRI_PORTALS
 
 install_essentials() {
     log_step "[4/8] Installing essential utilities / Instalando utilidades esenciales..."
-    install_packages dbus fuzzel kitty pipewire wireplumber alsa-pipewire bluez libspa-bluetooth polkit xdg-desktop-portal xdg-desktop-portal-gtk accountsservice
+    # A base Void install may have no text fonts, and neither the terminal, the launcher
+    # nor Noctalia can draw anything without one.
+    install_packages dbus fuzzel kitty dejavu-fonts-ttf pipewire wireplumber alsa-pipewire bluez libspa-bluetooth polkit xdg-desktop-portal xdg-desktop-portal-gtk accountsservice
     configure_pipewire
     configure_portals
     log_ok "→ Essential utilities installed / utilidades instaladas"
 }
 
-configure_network() {
-    log_step "[5/8] Network configuration / Configurando red..."
-    echo "  Do you want NetworkManager? (y/n) / ¿Quieres NetworkManager? (y/n):"
-
-    local use_nm
-    read_line_from_tty use_nm
-
-    if [[ "$use_nm" != "y" && "$use_nm" != "Y" ]]; then
-        log_info "→ NetworkManager skipped / omitido"
+ask_network() {
+    echo ""
+    log_step "Network / Red"
+    if ! ask_yes_no "Do you want NetworkManager? / ¿Quieres NetworkManager?"; then
         return 0
     fi
 
-    local conflicts=() entry svc
-    local -A conflict_targets=()
+    local entry svc
     for entry in "$SERVICE_DIR"/*; do
         [[ -e "$entry" || -L "$entry" ]] || continue
         svc="${entry##*/}"
@@ -875,22 +987,28 @@ configure_network() {
                     log_warn "→ Custom network service $entry; migrate manually before enabling NetworkManager"
                     return 0
                 fi
-                conflicts+=("$svc")
-                conflict_targets["$svc"]="$(readlink "$entry")"
+                NETWORK_CONFLICTS+=("$svc")
+                NETWORK_CONFLICT_TARGETS["$svc"]="$(readlink "$entry")"
                 ;;
         esac
     done
-    if [[ ${#conflicts[@]} -gt 0 ]]; then
-        log_warn "→ Conflicting network services / Servicios de red en conflicto: ${conflicts[*]}"
+    if [[ ${#NETWORK_CONFLICTS[@]} -gt 0 ]]; then
+        log_warn "→ Conflicting network services / Servicios de red en conflicto: ${NETWORK_CONFLICTS[*]}"
         log_warn "Stopping these services can disconnect this machine (including SSH). NetworkManager may need new connection settings."
         log_warn "Detener estos servicios puede cortar la conexión (incluido SSH). NetworkManager puede necesitar configurar la conexión."
-        echo "  Stop/disable them and migrate to NetworkManager? / ¿Detenerlos y migrar a NetworkManager? (y/N):"
-        local migrate
-        read_line_from_tty migrate
-        if [[ "$migrate" != y && "$migrate" != Y ]]; then
+        if ! ask_yes_no "Stop/disable them and migrate to NetworkManager? / ¿Detenerlos y migrar a NetworkManager?"; then
             log_warn "→ Network migration declined / migración rechazada; existing networking preserved"
             return 0
         fi
+    fi
+    WANTS_NETWORKMANAGER=true
+}
+
+configure_network() {
+    log_step "[5/8] Network configuration / Configurando red..."
+    if ! $WANTS_NETWORKMANAGER; then
+        log_info "→ NetworkManager skipped / omitido"
+        return 0
     fi
 
     # Finish downloads before stopping the current connection.
@@ -909,7 +1027,7 @@ configure_network() {
         return 0
     fi
     local stopped=() previous
-    for svc in "${conflicts[@]}"; do
+    for svc in "${NETWORK_CONFLICTS[@]}"; do
         if ! run_cmd sv down "$SERVICE_DIR/$svc"; then
             log_error "→ Failed to stop $svc; preserving links and restarting previously stopped services"
             for previous in "${stopped[@]}"; do
@@ -919,7 +1037,7 @@ configure_network() {
         fi
         stopped+=("$svc")
     done
-    for svc in "${conflicts[@]}"; do
+    for svc in "${NETWORK_CONFLICTS[@]}"; do
         run_cmd rm -- "$SERVICE_DIR/$svc"
     done
     if enable_service_if_exists NetworkManager; then
@@ -927,9 +1045,9 @@ configure_network() {
         log_ok "→ NetworkManager enabled / activado"
     else
         log_error "→ Could not enable NetworkManager; restoring previous network service links"
-        for svc in "${conflicts[@]}"; do
+        for svc in "${NETWORK_CONFLICTS[@]}"; do
             if ! service_enabled "$svc"; then
-                run_cmd ln -s "${conflict_targets[$svc]}" "$SERVICE_DIR/$svc" || log_warn "→ Restore $svc manually"
+                run_cmd ln -s "${NETWORK_CONFLICT_TARGETS[$svc]}" "$SERVICE_DIR/$svc" || log_warn "→ Restore $svc manually"
             fi
             run_cmd sv up "$SERVICE_DIR/$svc" || log_warn "→ Failed to restart $svc; restore networking manually"
         done
@@ -1047,7 +1165,7 @@ enabled_display_manager() {
 }
 
 configure_noctalia_assets() {
-    if ! $WANTS_NOCTALIA || ! $NOCTALIA_READY; then
+    if ! $WANTS_NOCTALIA; then
         return 0
     fi
 
@@ -1220,7 +1338,7 @@ add_session_bus() {
 
 configure_greeter_sessions() {
     # The greeter may come from an earlier run that did not select this compositor.
-    if ! $NOCTALIA_READY && ! xbps-query -p pkgver noctalia-greeter >/dev/null 2>&1; then
+    if ! $WANTS_NOCTALIA && ! xbps-query -p pkgver noctalia-greeter >/dev/null 2>&1; then
         return 0
     fi
     if $WANTS_NIRI; then
@@ -1239,6 +1357,17 @@ append_session_startup() {
     fi
 }
 
+# Existing configurations are never edited, so say what they need to start Noctalia.
+explain_noctalia_startup() {
+    local file="$1"
+    shift
+    if $WANTS_NOCTALIA && ! grep -qs noctalia "$file"; then
+        log_warn "→ $file does not mention Noctalia. To start it with the session, set:"
+        log_warn "→ $file no menciona Noctalia. Para arrancarlo con la sesión, pon:"
+        printf '    %s\n' "$@"
+    fi
+}
+
 configure_shell_files() {
     log_step "[8/8] Creating shell configurations / Creando configuraciones de shell..."
 
@@ -1247,6 +1376,7 @@ configure_shell_files() {
         local niri_cfg="$niri_dir/config.kdl"
         if [[ -e "$niri_cfg" || -L "$niri_cfg" ]]; then
             log_warn "→ Preserving existing Niri configuration: $niri_cfg; ensure user-session PipeWire startup manually"
+            explain_noctalia_startup "$niri_cfg" 'spawn-at-startup "noctalia" "--daemon"'
         else
             if $WANTS_NOCTALIA && have_cmd noctalia; then
                 write_file "$niri_cfg" <<'EOF_NIRI_QS'
@@ -1292,8 +1422,8 @@ binds {
     Mod+Shift+E { spawn "fuzzel"; }
 }
 EOF_NIRI
-                log_info "→ Niri config created without Noctalia auto-start (declined or binary unavailable)"
-                log_info "→ Configuración Niri creada sin auto-inicio Noctalia (rechazado o binario no disponible)"
+                log_info "→ Niri config created without Noctalia auto-start (not selected or binary unavailable)"
+                log_info "→ Configuración Niri creada sin auto-inicio Noctalia (no elegido o binario no disponible)"
             fi
 
             if $AUDIO_AUTOSTART; then
@@ -1306,6 +1436,7 @@ EOF_NIRI
         local sway_cfg="$CURRENT_HOME/.config/sway/config"
         if [[ -e "$sway_cfg" || -L "$sway_cfg" ]]; then
             log_warn "→ Preserving existing Sway configuration: $sway_cfg; ensure user-session PipeWire and D-Bus environment import manually"
+            explain_noctalia_startup "$sway_cfg" 'exec noctalia' 'bar bar-0 mode invisible'
         else
             write_file "$sway_cfg" <<'EOF_SWAY'
 include /etc/sway/config
@@ -1317,17 +1448,34 @@ EOF_SWAY
             if $AUDIO_AUTOSTART; then
                 append_session_startup "$sway_cfg" 'exec pipewire'
             fi
+            if $WANTS_NOCTALIA; then
+                # Noctalia draws its own bar; hide the one defined in /etc/sway/config.
+                append_session_startup "$sway_cfg" $'exec noctalia\nbar bar-0 mode invisible'
+            fi
         fi
     fi
 
     if $WANTS_UMBRIEL; then
         local umbriel_cfg="$CURRENT_HOME/.config/umbriel/config.toml"
+        local umbriel_autostart=""
+        if $AUDIO_AUTOSTART; then
+            umbriel_autostart='"pipewire"'
+        fi
+        if $WANTS_NOCTALIA; then
+            umbriel_autostart+="${umbriel_autostart:+, }\"noctalia\""
+        fi
         if [[ -e "$umbriel_cfg" || -L "$umbriel_cfg" ]]; then
-            log_warn "→ Preserving existing Umbriel configuration: $umbriel_cfg; ensure Noctalia and user-session PipeWire startup manually"
+            log_warn "→ Preserving existing Umbriel configuration: $umbriel_cfg; ensure user-session PipeWire startup manually"
+            explain_noctalia_startup "$umbriel_cfg" "autostart = [$umbriel_autostart] # in / en [general]"
         else
-            local umbriel_autostart='"noctalia"'
-            if $AUDIO_AUTOSTART; then
-                umbriel_autostart='"pipewire", "noctalia"'
+            local umbriel_keys=""
+            if ! $WANTS_NOCTALIA; then
+                umbriel_keys='
+# The packaged launcher and volume keys need Noctalia.
+"Mod" = "spawn fuzzel"
+"XF86AudioRaiseVolume" = { action = "spawn wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+", allow_when_locked = true }
+"XF86AudioLowerVolume" = { action = "spawn wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-", allow_when_locked = true }
+"XF86AudioMute" = { action = "spawn wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle", allow_when_locked = true, repeat = false }'
             fi
             write_file "$umbriel_cfg" <<EOF_UMBRIEL
 # Umbriel - Minimal default config
@@ -1342,7 +1490,7 @@ autostart = [$umbriel_autostart]
 layout = "es"
 
 [keybinds]
-"Mod+Shift+E" = { action = "spawn fuzzel", repeat = false }
+"Mod+Shift+E" = { action = "spawn fuzzel", repeat = false }$umbriel_keys
 EOF_UMBRIEL
         fi
     fi
@@ -1359,17 +1507,18 @@ print_summary() {
     echo -e "${BLUE}Features included / Características incluidas:${NC}"
     echo "  ✓ GPU driver step completed / Paso de drivers completado; review warnings / revisar advertencias"
 
-    if $WANTS_NIRI && $WANTS_NOCTALIA; then
-        echo "  ✓ Niri + Noctalia selected / Niri + Noctalia seleccionados"
-    elif $WANTS_NIRI; then
-        echo "  ✓ Niri selected (official repository); Noctalia skipped"
+    local selected=" selected / seleccionado"
+    if $WANTS_NOCTALIA; then
+        selected=" + Noctalia selected / seleccionados"
+    fi
+    if $WANTS_NIRI; then
+        echo "  ✓ Niri$selected"
+    fi
+    if $WANTS_SWAY; then
+        echo "  ✓ Sway$selected"
     fi
     if $WANTS_UMBRIEL; then
-        echo "  ✓ Umbriel + Noctalia selected / Umbriel + Noctalia seleccionados"
-    fi
-
-    if $WANTS_SWAY; then
-        echo "  ✓ Sway selected / Sway seleccionado"
+        echo "  ✓ Umbriel$selected"
     fi
 
     if $WANTS_KDE; then
@@ -1422,9 +1571,17 @@ print_summary() {
 main() {
     print_header
     setup_preflight
+
+    # Every question comes first; nothing is installed until the summary is confirmed.
+    log_info "Nothing is installed until you confirm / Nada se instala hasta que confirmes"
     detect_gpu
+    ask_desktops
+    ask_network
+    confirm_installation
+
+    prepare_repository
     install_gpu_drivers
-    select_shells
+    install_desktops
     install_essentials
     configure_network
     configure_noctalia_assets
