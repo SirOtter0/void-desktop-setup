@@ -20,6 +20,7 @@ new_case() {
     CASE_DIR="$TMP_ROOT/$1"
     mkdir -p "$CASE_DIR"/{bin,sv,services,home,etc,backgrounds,noctalia-greeter,applications,system-repos,sessions,system-sessions}
     printf '[Desktop Entry]\nName=Niri\nExec=/usr/bin/niri --session\nType=Application\nDesktopNames=niri\n' > "$CASE_DIR/system-sessions/niri.desktop"
+    printf '[Desktop Entry]\nName=Sway\nExec=sway\nType=Application\nDesktopNames=sway;wlroots\n' > "$CASE_DIR/system-sessions/sway.desktop"
     mkdir -p "$CASE_DIR/examples"/{pipewire,wireplumber} "$CASE_DIR/alsa-share" "$CASE_DIR/etc/alsa" "$CASE_DIR/etc/pipewire" "$CASE_DIR/etc/turnstile"
     local svc
     # Audio service dirs deliberately exist: the script must never enable them.
@@ -38,13 +39,20 @@ new_case() {
     FAIL_SV=0
     FAIL_SV_SVC=""
     FAIL_NM_LINK=0
-    FAIL_REPO_SYNC=0
+    # ok, unreachable or key-rejected. XBPS treats the last two very differently:
+    # `-S` succeeds without a reachable repository, but its packages do not exist;
+    # a declined key makes every later sync fail while the repository is configured.
+    UNIVERSAL_REPO=ok
     cat > "$CASE_DIR/bin/xbps-install" <<'EOS'
 #!/usr/bin/env bash
 printf 'xbps-install %s\n' "$*" >> "$MOCK_ROOT/actions"
-if [[ "$*" == -S && "${MOCK_FAIL_REPO_SYNC:-0}" == 1 ]]; then
+if [[ "$MOCK_UNIVERSAL_REPO" == key-rejected ]] && grep -qs '^repository=.*universalrepo' "$MOCK_ROOT"/{etc,system-repos}/*.conf; then
     exit 1
 fi
+for pkg in "$@"; do
+    [[ "$pkg" == -* ]] && continue
+    xbps-query -R -p pkgver "$pkg" || exit 2
+done
 for pkg in "$@"; do
     [[ "$pkg" == -* ]] && continue
     grep -qxF "$pkg" "$MOCK_ROOT/packages" || echo "$pkg" >> "$MOCK_ROOT/packages"
@@ -54,9 +62,14 @@ EOS
 #!/usr/bin/env bash
 pkg="${!#}"
 if [[ "$1" == -R ]]; then
-    [[ "$pkg" != "${MOCK_UNAVAILABLE_PACKAGE:-}" ]]
+    [[ "$pkg" != "${MOCK_UNAVAILABLE_PACKAGE:-}" ]] || exit 2
+    case "$pkg" in
+        noctalia|noctalia-greeter)
+            [[ "$MOCK_UNIVERSAL_REPO" == ok ]] && grep -qs '^repository=.*universalrepo' "$MOCK_ROOT"/{etc,system-repos}/*.conf || exit 2
+            ;;
+    esac
 else
-    grep -qxF "$pkg" "$MOCK_ROOT/packages"
+    grep -qxF "$pkg" "$MOCK_ROOT/packages" || exit 2
 fi
 EOS
     cat > "$CASE_DIR/bin/lspci" <<'EOS'
@@ -143,7 +156,7 @@ run_case() {
     env PATH="$CASE_DIR/bin:$PATH" TARGET_SCRIPT="$TARGET_SCRIPT" \
         MOCK_ROOT="$CASE_DIR" MOCK_LSPCI_OUTPUT="$GPU_OUTPUT" MOCK_MISSING_CMDS="$MISSING_CMDS" \
         MOCK_UNAVAILABLE_PACKAGE="$UNAVAILABLE_PACKAGE" MOCK_FAIL_SV="$FAIL_SV" MOCK_FAIL_SV_SVC="$FAIL_SV_SVC" MOCK_FAIL_NM_LINK="$FAIL_NM_LINK" \
-        MOCK_FAIL_REPO_SYNC="$FAIL_REPO_SYNC" \
+        MOCK_UNIVERSAL_REPO="$UNIVERSAL_REPO" \
         VDS_CURRENT_USER=tester VDS_CURRENT_HOME="$CASE_DIR/home" VDS_INPUT_FILE="$CASE_DIR/input" \
         VDS_ALLOW_NON_ROOT=1 VDS_DRY_RUN_EXEC=1 \
         VDS_SV_DIR="$CASE_DIR/sv" VDS_SERVICE_DIR="$CASE_DIR/services" \
@@ -161,6 +174,12 @@ run_case() {
         fail "$CASE_DIR: exit $status, expected $expected"
     fi
     SCENARIOS=$((SCENARIOS + 1))
+}
+
+# The runner mocks the preflight, so exercise its distribution check directly.
+check_os() {
+    VDS_OS_RELEASE="$CASE_DIR/os-release" TARGET_SCRIPT="$TARGET_SCRIPT" \
+        bash -c 'source "$TARGET_SCRIPT"; require_void_linux' _ "$@" > "$CASE_DIR/run.log" 2>&1
 }
 
 snapshot() {
@@ -213,6 +232,10 @@ assert_link "$CASE_DIR/services/elogind" "$CASE_DIR/sv/elogind"
 assert_link "$CASE_DIR/services/NetworkManager" "$CASE_DIR/sv/NetworkManager"
 assert_contains "$CASE_DIR/groups" '^network$'
 assert_contains "$CASE_DIR/home/.config/sway/config" '^include /etc/sway/config$'
+# Void's default config launches foot and wmenu, which are not installed here.
+assert_contains "$CASE_DIR/home/.config/sway/config" '^bindsym --no-warn .mod\+Return exec kitty$'
+assert_contains "$CASE_DIR/home/.config/sway/config" '^bindsym --no-warn .mod\+d exec fuzzel$'
+assert_absent "$CASE_DIR/sessions/sway.desktop"
 assert_contains "$CASE_DIR/home/.config/sway/config" '^exec pipewire$'
 assert_contains "$CASE_DIR/home/.config/sway/config" '^exec dbus-update-activation-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP=sway$'
 assert_package xdg-desktop-portal-wlr
@@ -236,6 +259,31 @@ assert_package libva-intel-driver
 assert_contains "$CASE_DIR/etc/intel.sh" 'LIBVA_DRIVER_NAME=i965'
 assert_contains "$CASE_DIR/etc/intel.sh" 'VDPAU_DRIVER=va_gl'
 assert_package libvdpau-va-gl
+
+# `lspci -nn` names often omit the model or generation; iHD starts at Broadwell and skips Cherry Trail.
+for description in '2nd Generation Core Processor Family Integrated Graphics Controller [8086:0126]' 'Xeon E3-1200 v3/4th Gen Core Processor Integrated Graphics Controller [8086:0412]' 'Atom Processor Z36xxx/Z37xxx Series Graphics & Display [8086:0f31]' 'Atom/Celeron/Pentium Processor x5-E8000/J3xxx/N3xxx Integrated Graphics Controller [8086:22b1]' 'Mobile 4 Series Chipset Integrated Graphics Controller [8086:2a42]'; do
+    new_case "old_intel_unnamed_$SCENARIOS"
+    GPU_OUTPUT="00:02.0 VGA compatible controller [0300]: Intel Corporation $description (rev 09)"
+    run_case $'2\nn'
+    assert_package libva-intel-driver
+    assert_no_package intel-media-driver
+    assert_contains "$CASE_DIR/etc/intel.sh" 'LIBVA_DRIVER_NAME=i965'
+done
+
+new_case modern_intel
+GPU_OUTPUT='00:02.0 VGA compatible controller [0300]: Intel Corporation 11th Gen Core Processor GT2 [Iris Xe Graphics] [8086:9a49] (rev 01)'
+run_case $'2\nn'
+assert_package intel-media-driver
+assert_contains "$CASE_DIR/etc/intel.sh" 'LIBVA_DRIVER_NAME=iHD'
+
+# Sound cards and SSDs with "3D" in their name are not GPUs.
+new_case gpu_lookalikes
+GPU_OUTPUT=$'01:00.0 Non-Volatile memory controller [0108]: Intel Corporation NVMe Datacenter SSD [3DNAND, Beta Rock Controller] [8086:0a54]\n03:00.0 VGA compatible controller [0300]: Advanced Micro Devices, Inc. [AMD/ATI] Navi 24 [Radeon RX 6400/6500 XT/6500M] [1002:743f]\n05:00.0 Audio device [0403]: Creative Labs CA0132 Sound Core3D [Sound Blaster Recon3D / Z-Series / Sound BlasterX AE-5 Plus] [1102:0012]'
+run_case $'2\nn'
+assert_contains "$CASE_DIR/run.log" 'GPUs detectadas: 1$'
+assert_package mesa-vulkan-radeon
+assert_no_package mesa-vulkan-intel
+assert_absent "$CASE_DIR/etc/intel.sh"
 
 new_case amd_all
 GPU_OUTPUT='01:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] Navi 24 [Radeon RX 6400]'
@@ -317,7 +365,7 @@ assert_no_package nvidia
 assert_contains "$CASE_DIR/run.log" 'Existing nvidia470 conflicts'
 
 new_case hybrid_pascal
-GPU_OUTPUT=$'00:02.0 VGA compatible controller: Intel Corporation UHD Graphics 620\n01:00.0 3D controller: NVIDIA Corporation GP107M [GeForce GTX 1050 Mobile]'
+GPU_OUTPUT=$'0000:00:02.0 VGA compatible controller [0300]: Intel Corporation UHD Graphics 620 [8086:5917]\n0000:01:00.0 3D controller [0302]: NVIDIA Corporation GP107M [GeForce GTX 1050 Mobile] [10de:1c8d]'
 run_case $'3\n3\nn'
 assert_package mesa-vulkan-intel
 assert_package nvidia580
@@ -462,6 +510,8 @@ assert_contains "$CASE_DIR/sessions/niri.desktop" '^Exec=dbus-run-session /usr/b
 assert_contains "$CASE_DIR/home/.config/niri/config.kdl" '^spawn-at-startup "noctalia" "--daemon"$'
 assert_contains "$CASE_DIR/etc/greetd.toml" '^command = ".*/noctalia-greeter-session"$'
 assert_contains "$CASE_DIR/etc/greetd.toml" '^user = "_greeter"$'
+assert_contains "$CASE_DIR/etc/greetd.toml" '^vt = 7$'
+assert_contains "$CASE_DIR/run.log" 'Login at Noctalia Greeter'
 assert_contains "$CASE_DIR/home/.config/noctalia/00-void-desktop-setup.toml" '^\[wallpaper.default\]$'
 assert_contains "$CASE_DIR/home/.config/noctalia/00-void-desktop-setup.toml" "^path = \"$CASE_DIR/backgrounds/void-desktop-setup-default.jpg\"$"
 assert_contains "$CASE_DIR/noctalia-greeter/greeter.toml" '^\[appearance.palette\]$'
@@ -521,6 +571,20 @@ printf '[Desktop Entry]\nName=Niri\nExec=my-niri-session\n' > "$CASE_DIR/system-
 run_case $'1\ny\nn'
 assert_absent "$CASE_DIR/sessions/niri.desktop"
 assert_contains "$CASE_DIR/run.log" 'Custom or missing Niri session preserved'
+new_case sway_session_from_greeter
+run_case $'1 2\ny\nn'
+assert_contains "$CASE_DIR/sessions/sway.desktop" '^Exec=dbus-run-session /usr/bin/sway$'
+assert_contains "$CASE_DIR/sessions/sway.desktop" '^DesktopNames=sway;wlroots$'
+new_case sway_added_after_greeter
+run_case $'1\ny\nn'
+assert_absent "$CASE_DIR/sessions/sway.desktop"
+run_case $'2\nn'
+assert_contains "$CASE_DIR/sessions/sway.desktop" '^Exec=dbus-run-session /usr/bin/sway$'
+new_case custom_packaged_sway_session
+printf '[Desktop Entry]\nName=Sway\nExec=my-sway\n' > "$CASE_DIR/system-sessions/sway.desktop"
+run_case $'1 2\ny\nn'
+assert_absent "$CASE_DIR/sessions/sway.desktop"
+assert_contains "$CASE_DIR/run.log" 'Custom or missing Sway session preserved'
 new_case stock_greetd
 cat > "$CASE_DIR/etc/greetd.toml" <<'EOF_STOCK_GREETD'
 [terminal]
@@ -534,6 +598,8 @@ EOF_STOCK_GREETD
 cp "$CASE_DIR/etc/greetd.toml" "$CASE_DIR/stock-original"
 run_case $'1\ny\nn'
 cmp "$CASE_DIR/stock-original" "$CASE_DIR/etc/greetd.toml.void-desktop-setup.bak" || fail 'stock greetd backup differs'
+# agetty owns tty1-6 on Void, so the packaged virtual terminal must survive.
+assert_contains "$CASE_DIR/etc/greetd.toml" '^vt = 7$'
 assert_contains "$CASE_DIR/etc/greetd.toml" '^command = ".*/noctalia-greeter-session"$'
 assert_link "$CASE_DIR/services/greetd" "$CASE_DIR/sv/greetd"
 snapshot > "$CASE_DIR/before"
@@ -547,6 +613,30 @@ assert_contains "$CASE_DIR/run.log" 'Existing greetd configuration preserved'
 assert_contains "$CASE_DIR/run.log" 'greeter integration requires manual validation'
 assert_absent "$CASE_DIR/services/greetd"
 assert_absent "$CASE_DIR/etc/greetd.toml.void-desktop-setup.bak"
+assert_not_contains "$CASE_DIR/run.log" 'Login at Noctalia Greeter'
+new_case stock_greetd_without_vt
+printf '[default_session]\ncommand = "agreety --cmd /bin/sh"\nuser = "_greeter"\n' > "$CASE_DIR/etc/greetd.toml"
+run_case $'1\ny\nn'
+assert_contains "$CASE_DIR/etc/greetd.toml" '^vt = 7$' # greetd does not start without one.
+new_case greetd_on_agetty_tty
+mkdir "$CASE_DIR/sv/agetty-tty1"
+ln -s "$CASE_DIR/sv/agetty-tty1" "$CASE_DIR/services/agetty-tty1"
+printf '[terminal]\nvt = 1\n\n[default_session]\ncommand = "%s"\nuser = "_greeter"\n' "$CASE_DIR/bin/noctalia-greeter-session" > "$CASE_DIR/etc/greetd.toml"
+cp "$CASE_DIR/etc/greetd.toml" "$CASE_DIR/greetd-original"
+run_case $'1\ny\nn'
+cmp "$CASE_DIR/greetd-original" "$CASE_DIR/etc/greetd.toml" || fail 'changed an existing greetd configuration'
+assert_link "$CASE_DIR/services/agetty-tty1" "$CASE_DIR/sv/agetty-tty1"
+assert_contains "$CASE_DIR/run.log" 'agetty-tty1'
+new_case other_display_manager
+mkdir "$CASE_DIR/sv/sddm"
+ln -s "$CASE_DIR/sv/sddm" "$CASE_DIR/services/sddm"
+run_case $'1\ny\nn'
+assert_package noctalia
+assert_absent "$CASE_DIR/services/greetd"
+assert_absent "$CASE_DIR/etc/greetd.toml"
+assert_link "$CASE_DIR/services/sddm" "$CASE_DIR/sv/sddm"
+assert_contains "$CASE_DIR/run.log" 'sddm'
+assert_not_contains "$CASE_DIR/run.log" 'Login at Noctalia Greeter'
 new_case noctalia_existing_repo
 printf '# existing\nrepository=https://universalrepo.pages.dev/void\n' > "$CASE_DIR/etc/other.conf"
 run_case $'1\nn'
@@ -568,19 +658,53 @@ assert_contains "$CASE_DIR/etc/noctalia.conf" '^repository=https://repo.voiders.
 assert_contains "$CASE_DIR/run.log" 'Legacy repo.voiders.dev entry found'
 assert_not_contains "$CASE_DIR/run.log" 'Add this third-party repository'
 
-new_case noctalia_repo_sync_failure
-FAIL_REPO_SYNC=1
+new_case noctalia_repo_unreachable
+UNIVERSAL_REPO=unreachable
 run_case $'1\ny\nn'
+assert_package niri
+assert_package kitty
 assert_no_package noctalia
 assert_no_package noctalia-greeter
 assert_absent "$CASE_DIR/services/greetd"
+assert_not_contains "$CASE_DIR/home/.config/niri/config.kdl" 'spawn-at-startup "noctalia"'
+assert_contains "$CASE_DIR/run.log" 'noctalia unavailable'
 
-new_case noctalia_existing_repo_sync_failure
-FAIL_REPO_SYNC=1
+new_case noctalia_existing_repo_unreachable
+UNIVERSAL_REPO=unreachable
 printf 'repository=https://universalrepo.pages.dev/void\n' > "$CASE_DIR/etc/other.conf"
 run_case $'1\nn'
+assert_package kitty
 assert_no_package noctalia
 assert_no_package noctalia-greeter
+
+# Already installed packages do not need the repository on a repeated run.
+new_case noctalia_installed_repo_unreachable
+run_case $'1\ny\nn'
+snapshot > "$CASE_DIR/before"
+UNIVERSAL_REPO=unreachable
+run_case $'1\nn'
+snapshot > "$CASE_DIR/after"
+cmp "$CASE_DIR/before" "$CASE_DIR/after" || fail 'offline repeat changed files'
+assert_contains "$CASE_DIR/run.log" 'Noctalia Greeter configured'
+
+new_case noctalia_key_rejected
+UNIVERSAL_REPO=key-rejected
+run_case $'1\ny\nn'
+assert_absent "$CASE_DIR/etc/universalrepository.conf"
+assert_package niri
+assert_package kitty
+assert_no_package noctalia
+assert_absent "$CASE_DIR/services/greetd"
+
+# An earlier version stopped here and left its repository behind, which blocks XBPS.
+new_case noctalia_existing_repo_key_rejected
+UNIVERSAL_REPO=key-rejected
+printf '%s\n' mesa-dri vulkan-loader mesa-vulkan-intel intel-video-accel linux-firmware-intel libvdpau-va-gl intel-media-driver elogind wireplumber-elogind niri > "$CASE_DIR/packages"
+printf 'repository=https://universalrepo.pages.dev/void\n' > "$CASE_DIR/etc/other.conf"
+run_case $'1\nn' apply 1
+assert_no_package noctalia
+assert_contains "$CASE_DIR/etc/other.conf" '^repository=https://universalrepo.pages.dev/void$'
+assert_contains "$CASE_DIR/run.log" 'XBPS cannot use .*/other.conf'
 
 new_case noctalia_both_repos
 printf 'repository=https://universalrepo.pages.dev/void\n' > "$CASE_DIR/etc/aaa.conf"
@@ -592,6 +716,13 @@ assert_absent "$CASE_DIR/etc/universalrepository.conf"
 
 new_case noctalia_existing_repo_slash
 printf 'repository=https://universalrepo.pages.dev/void/ # existing\n' > "$CASE_DIR/etc/other.conf"
+run_case $'1\nn'
+assert_package noctalia
+assert_absent "$CASE_DIR/etc/universalrepository.conf"
+assert_not_contains "$CASE_DIR/run.log" 'Add this third-party repository'
+
+new_case noctalia_existing_repo_sourceforge
+printf 'repository=https://sourceforge.net/projects/universalrepository/files/void\n' > "$CASE_DIR/etc/other.conf"
 run_case $'1\nn'
 assert_package noctalia
 assert_absent "$CASE_DIR/etc/universalrepository.conf"
@@ -856,6 +987,15 @@ snapshot > "$CASE_DIR/after"
 cmp "$CASE_DIR/before" "$CASE_DIR/after" || fail 'coexistence dry-run changed system'
 [[ ! -s "$CASE_DIR/actions" ]] || fail 'coexistence dry-run executed mutations'
 assert_contains "$CASE_DIR/run.log" 'cannot confirm manage_rundir=no'
+
+new_case unsupported_os
+printf 'ID=debian\n' > "$CASE_DIR/os-release"
+if check_os; then fail 'accepted a system other than Void Linux'; fi
+assert_contains "$CASE_DIR/run.log" 'supports Void Linux only'
+check_os --dry-run || fail 'rejected a dry-run on another system'
+printf 'ID="void"\n' > "$CASE_DIR/os-release"
+check_os || fail 'rejected Void Linux'
+SCENARIOS=$((SCENARIOS + 3))
 
 # EOF/invalid choices terminate promptly under timeout, never wait forever.
 new_case input_eof

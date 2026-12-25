@@ -35,17 +35,17 @@ For the bundled wallpaper, use the Git clone installation so `void-desktop-setup
 
 Niri, Sway and KDE (`kde-plasma`) use official Void packages. Noctalia and Noctalia Greeter use `https://universalrepo.pages.dev/void`, a **third-party repository not maintained by Void Linux**.
 
-The Noctalia option installs `dejavu-fonts-ttf` so minimal systems can render text. For the stock Niri session, it creates `/usr/local/share/wayland-sessions/niri.desktop` with `dbus-run-session /usr/bin/niri --session`, providing a user D-Bus bus when logging in through the greeter. Existing local entries and customized launch commands are preserved.
+The Noctalia option installs `dejavu-fonts-ttf` so minimal systems can render text. For the stock Niri and Sway sessions, it creates `/usr/local/share/wayland-sessions/niri.desktop` and `sway.desktop`, which launch the compositor through `dbus-run-session` and so provide a user D-Bus bus when logging in through the greeter. This also applies to a compositor added in a later run. Existing local entries and customized launch commands are preserved.
 
-Choosing Niri + Noctalia (or all desktops) asks explicitly before adding that repository. Only `y`/`Y` accepts. Before installing Noctalia, a separate `xbps-install -S` reads key approval from the interactive terminal without `-y`; a failure skips Noctalia. Declining keeps Niri from the official repositories and skips Noctalia, its greeter and greetd integration. The same prompt is simulated in `--dry-run` without writing a repository file.
+Choosing Niri + Noctalia (or all desktops) asks explicitly before adding that repository. Only `y`/`Y` accepts. Before installing Noctalia, a separate `xbps-install -S` reads key approval from the interactive terminal without `-y`, and the packages are looked up in the synchronized metadata, because XBPS also reports success when a repository is unreachable. If the key is declined or the packages are unavailable, the script removes the repository file it has just added (a declined key would block every later install) and continues without Noctalia. A repository that was already configured is never modified; the script explains the problem instead. Declining the repository keeps Niri from the official repositories and skips Noctalia, its greeter and greetd integration. The same prompt is simulated in `--dry-run` without writing a repository file.
 
-An existing active `repository=https://universalrepo.pages.dev/void` entry (with an optional trailing slash) is reused from `/etc/xbps.d/*.conf` or `/usr/share/xbps.d/*.conf`; no duplicate or new consent prompt is added. System files masked by an `/etc/xbps.d` file of the same name are ignored, as in XBPS. A different existing file at `/etc/xbps.d/10-universalrepository.conf` is preserved, and adding Noctalia is skipped with a warning. XBPS remains responsible for repository signature checks and key import prompts.
+An existing active `repository=` entry for `https://universalrepo.pages.dev/void`, or for the project's SourceForge address `https://sourceforge.net/projects/universalrepository/files/void` (with an optional trailing slash), is reused from `/etc/xbps.d/*.conf` or `/usr/share/xbps.d/*.conf`; no duplicate or new consent prompt is added. System files masked by an `/etc/xbps.d` file of the same name are ignored, as in XBPS. A different existing file at `/etc/xbps.d/10-universalrepository.conf` is preserved, and adding Noctalia is skipped with a warning. XBPS remains responsible for repository signature checks and key import prompts.
 
 This URL follows the [current Noctalia installation documentation](https://docs.noctalia.dev/noctalia/getting-started/installation/#void). If an active `repo.voiders.dev` entry is found, the script skips Noctalia with a migration warning, even when the new repository is also present. It does not delete or rewrite repository configuration. Back up and migrate the old entry manually before rerunning; changing repositories does not require updating installed packages.
 
 ### GPU drivers and Vulkan
 
-The script reads `lspci -nn` VGA, 3D and Display controllers. With several GPUs, select the dedicated GPU, Intel, or both. Both installs the detected vendors' driver packages.
+The script reads VGA, 3D and Display controllers from `lspci -nn` by PCI class, so a sound card or SSD with "3D" in its name is not taken for a GPU. With several GPUs, select the dedicated GPU, Intel, or both. Both installs the detected vendors' driver packages.
 
 | GPU | Packages / selection |
 | --- | --- |
@@ -64,7 +64,7 @@ Recognized NVIDIA branches use `void-repo-nonfree`, the corresponding `<driver>-
 
 For supported DRM branches, a new `/etc/modprobe.d/nvidia-modeset.conf` contains `options nvidia-drm modeset=1`. Existing configurations remain untouched. No DRM option is added for `nvidia390`; no kernel command line is edited. **`nvidia470` and `nvidia390` lack the GBM support needed by Niri/Sway**: use Nouveau or a compatible X11 session for that hardware.
 
-Intel retains the existing HD/GMA/generation-name heuristic for `libva-intel-driver` (`i965`) versus `intel-media-driver` (`iHD`). A new `/etc/profile.d/intel-gpu.sh` selects VA-API and `VDPAU_DRIVER=va_gl`. An existing profile is preserved. The heuristic is not a complete Intel PCI-ID database.
+Intel uses `libva-intel-driver` (`i965`) for the PCI IDs that `iHD` does not support (GPUs older than Broadwell, and Cherry Trail, from the Linux kernel's ID table) and for the names matched by the existing HD/GMA/generation heuristic. Any other Intel GPU uses `intel-media-driver` (`iHD`). A new `/etc/profile.d/intel-gpu.sh` selects VA-API and `VDPAU_DRIVER=va_gl`. An existing profile is preserved.
 
 ### PipeWire and Bluetooth
 
@@ -78,7 +78,7 @@ PipeWire, WirePlumber and pipewire-pulse run **in the user session**, never as n
 
 PipeWire then launches WirePlumber and its PulseAudio interface in the documented order. Applications using PulseAudio or ALSA have their respective interfaces prepared.
 
-Plasma receives `~/.config/autostart/pipewire.desktop` linked to the packaged desktop file. New Niri configurations use `spawn-at-startup "pipewire"`; new Sway configurations include `/etc/sway/config`, start PipeWire and import the Wayland environment into the D-Bus activation environment. Existing compositor configurations are preserved with a reminder to integrate startup manually.
+Plasma receives `~/.config/autostart/pipewire.desktop` linked to the packaged desktop file. New Niri configurations use `spawn-at-startup "pipewire"`; new Sway configurations include `/etc/sway/config`, bind `Mod+Return` and `Mod+d` to the installed Kitty and Fuzzel (the default config expects foot and wmenu), start PipeWire and import the Wayland environment into the D-Bus activation environment. Existing compositor configurations are preserved with a reminder to integrate startup manually.
 
 If `pulseaudio` is installed or a global audio service already exists, the script warns and skips adding automatic audio startup. Stop/remove PulseAudio and migrate global audio services manually before using PipeWire. Custom PipeWire configurations and conflicting links are preserved; reconcile their startup overrides manually. Missing required package examples also suppress automatic startup.
 
@@ -101,7 +101,7 @@ dbus-run-session niri --session
 dbus-run-session sway
 ```
 
-Use the display manager's appropriate session entry when available. Validate greetd/Noctalia session entries separately. The script does not configure SDDM or replace an existing login manager.
+Use the display manager's appropriate session entry when available. Validate greetd/Noctalia session entries separately. The script does not configure SDDM or replace an existing login manager: when another display manager is enabled, greetd is neither configured nor enabled.
 
 | Selected desktop | Portal backends and configuration |
 | --- | --- |
@@ -125,7 +125,7 @@ Other global services enabled when present are `dbus`, the chosen session manage
 
 ### Configuration preservation and dry run
 
-Existing files, custom symlinks (including dangling links), wallpapers and service entries are preserved. Identical files and expected symlinks are reused. New user configuration directories/files belong to the desktop user; existing trees are not recursively chowned. Installed packages are skipped. One backed-up migration is greetd's recognized, unmodified `agreety --cmd /bin/sh` default: when Noctalia is selected, it is backed up once as `config.toml.void-desktop-setup.bak` and replaced with a `noctalia-greeter-session` entry. A custom greetd file or an existing backup prevents automatic migration, with a warning and no new greetd service activation.
+Existing files, custom symlinks (including dangling links), wallpapers and service entries are preserved. Identical files and expected symlinks are reused. New user configuration directories/files belong to the desktop user; existing trees are not recursively chowned. Installed packages are skipped. One backed-up migration is greetd's recognized, unmodified `agreety --cmd /bin/sh` default: when Noctalia is selected, it is backed up once as `config.toml.void-desktop-setup.bak` and its session is changed to `noctalia-greeter-session`. The packaged virtual terminal (`vt = 7`) is kept, because Void's agetty services own tty1–tty6; the script warns when greetd shares a terminal with an enabled agetty, as with the `vt = 1` written by earlier versions. A custom greetd file or an existing backup prevents automatic migration, with a warning and no new greetd service activation.
 
 The minimal new Niri configuration retains keyboard layout `es` and the Kitty/Fuzzel shortcuts. Accepted Noctalia starts with `noctalia --daemon` when its binary is available. The greeter uses the installed `noctalia-greeter-session` wrapper and an existing `_greeter` or `greeter` account. Its state directory and new `greeter.toml` are created with that account's ownership. Existing custom greeter settings remain untouched.
 
@@ -145,7 +145,7 @@ bash tests/mock-smoke-tests.sh
 shellcheck void-desktop-setup.sh tests/mock-smoke-tests.sh  # when installed
 ```
 
-The mock harness runs package, group and service commands as mocks, and real file operations only in temporary directories. Apply runs source the actual script and replace platform preflight checks; direct and stdin-fed dry runs exercise its normal entrypoint, including the executable bit and piped installation path. Scenarios cover Intel/AMD, multiple NVIDIA generations, unknown/mixed GPUs, each desktop, audio/Bluetooth/Vulkan, session alternatives, network consent/conflicts/failure, Noctalia consent/reuse, custom files/links, repeated execution and dry-run snapshots. Input paths have timeouts so missing input cannot hang the suite.
+The mock harness runs package, group and service commands as mocks, and real file operations only in temporary directories. Apply runs source the actual script and replace platform preflight checks; direct and stdin-fed dry runs exercise its normal entrypoint, including the executable bit and piped installation path. Scenarios cover Intel/AMD, multiple NVIDIA generations, unknown/mixed GPUs, each desktop, audio/Bluetooth/Vulkan, session alternatives, network consent/conflicts/failure, Noctalia consent/reuse, repository failures, custom files/links, repeated execution and dry-run snapshots. Input paths have timeouts so missing input cannot hang the suite.
 
 The Niri + Noctalia path was installed in a Void live QEMU VM on 2026-10-04. On 2026-10-10, graphical greeter login, a Niri session with a user D-Bus bus, Noctalia, Kitty, and the bundled wallpaper in both the greeter and desktop were verified with KVM and VirtIO OpenGL. Generated configuration passed `niri validate` and `noctalia config validate`. Remaining checks include:
 
@@ -202,17 +202,17 @@ Para incluir el fondo, instala mediante Git y mantén `void-desktop-setup-defaul
 
 Niri, Sway y KDE (`kde-plasma`) usan paquetes oficiales de Void. Noctalia y Noctalia Greeter utilizan `https://universalrepo.pages.dev/void`: **repositorio de terceros no mantenido oficialmente por Void Linux**.
 
-La opción Noctalia instala `dejavu-fonts-ttf` para poder dibujar texto en sistemas mínimos. Para la sesión Niri original, crea `/usr/local/share/wayland-sessions/niri.desktop` con `dbus-run-session /usr/bin/niri --session`, proporcionando un bus D-Bus de usuario al entrar desde el greeter. Se conservan las entradas locales existentes y las órdenes de inicio personalizadas.
+La opción Noctalia instala `dejavu-fonts-ttf` para poder dibujar texto en sistemas mínimos. Para las sesiones originales de Niri y Sway, crea `/usr/local/share/wayland-sessions/niri.desktop` y `sway.desktop`, que arrancan el compositor con `dbus-run-session` y proporcionan así un bus D-Bus de usuario al entrar desde el greeter. También se aplica a un compositor añadido en una ejecución posterior. Se conservan las entradas locales existentes y las órdenes de inicio personalizadas.
 
-Al seleccionar Niri + Noctalia o todos los escritorios, se solicita consentimiento explícito antes de añadirlo. Solo `y`/`Y` acepta. Antes de instalar Noctalia, un `xbps-install -S` separado lee la aprobación de claves desde el terminal interactivo sin `-y`; si falla, se omite Noctalia. Rechazar mantiene Niri desde los repositorios oficiales y omite Noctalia, su greeter y la integración greetd. `--dry-run` simula la misma decisión sin escribir archivos.
+Al seleccionar Niri + Noctalia o todos los escritorios, se solicita consentimiento explícito antes de añadirlo. Solo `y`/`Y` acepta. Antes de instalar Noctalia, un `xbps-install -S` separado lee la aprobación de claves desde el terminal interactivo sin `-y` y después se buscan los paquetes en los metadatos sincronizados, porque XBPS también termina sin error cuando un repositorio no responde. Si se rechaza la clave o los paquetes no están disponibles, el script elimina el archivo de repositorio que acaba de añadir (una clave rechazada bloquearía cualquier instalación posterior) y continúa sin Noctalia. Un repositorio que ya estuviera configurado nunca se modifica; solo se explica el problema. Rechazar el repositorio mantiene Niri desde los repositorios oficiales y omite Noctalia, su greeter y la integración greetd. `--dry-run` simula la misma decisión sin escribir archivos.
 
-Si ya existe una entrada activa `repository=https://universalrepo.pages.dev/void` (con barra final opcional) en `/etc/xbps.d/*.conf` o `/usr/share/xbps.d/*.conf`, se reutiliza sin duplicarla ni repetir la confirmación. Se ignoran archivos del sistema anulados por un archivo con el mismo nombre en `/etc/xbps.d`, como hace XBPS. Un archivo distinto existente en `/etc/xbps.d/10-universalrepository.conf` se conserva: se avisa y se omite Noctalia. XBPS sigue comprobando las firmas y solicitando la importación de claves.
+Si ya existe una entrada `repository=` activa para `https://universalrepo.pages.dev/void`, o para la dirección del proyecto en SourceForge `https://sourceforge.net/projects/universalrepository/files/void` (con barra final opcional), en `/etc/xbps.d/*.conf` o `/usr/share/xbps.d/*.conf`, se reutiliza sin duplicarla ni repetir la confirmación. Se ignoran archivos del sistema anulados por un archivo con el mismo nombre en `/etc/xbps.d`, como hace XBPS. Un archivo distinto existente en `/etc/xbps.d/10-universalrepository.conf` se conserva: se avisa y se omite Noctalia. XBPS sigue comprobando las firmas y solicitando la importación de claves.
 
 Esta URL sigue la [documentación actual de instalación de Noctalia](https://docs.noctalia.dev/noctalia/getting-started/installation/#void). Si se encuentra una entrada activa de `repo.voiders.dev`, el script omite Noctalia y solicita migrarla, incluso si también está presente el repositorio nuevo. No borra ni reescribe configuraciones de repositorios. Haz una copia y migra la entrada antigua manualmente antes de repetir la ejecución; cambiar de repositorio no requiere actualizar paquetes instalados.
 
 ### Drivers y Vulkan
 
-Se detectan controladores VGA, 3D y Display con `lspci -nn`. Si hay varias GPU, puedes seleccionar la dedicada, Intel o ambas; ambas instala los drivers de los fabricantes detectados.
+Se detectan controladores VGA, 3D y Display por su clase PCI con `lspci -nn`, de modo que una tarjeta de sonido o un SSD con "3D" en el nombre no se toma por una GPU. Si hay varias GPU, puedes seleccionar la dedicada, Intel o ambas; ambas instala los drivers de los fabricantes detectados.
 
 | GPU | Paquetes / selección |
 | --- | --- |
@@ -231,7 +231,7 @@ Las ramas reconocidas añaden `void-repo-nonfree`, el paquete `<driver>-opencl` 
 
 Para ramas con DRM compatible se crea, si no existe, `/etc/modprobe.d/nvidia-modeset.conf` con `options nvidia-drm modeset=1`. No se modifica la línea del kernel ni se añade esa opción para `nvidia390`. **`nvidia470` y `nvidia390` carecen del soporte GBM necesario para Niri/Sway**: usa Nouveau o una sesión X11 compatible.
 
-Intel conserva la heurística HD/GMA/nombres de generación para elegir `libva-intel-driver` (`i965`) o `intel-media-driver` (`iHD`). Un perfil nuevo `/etc/profile.d/intel-gpu.sh` selecciona VA-API y `VDPAU_DRIVER=va_gl`; los perfiles existentes se conservan. No es una base de datos completa de IDs PCI Intel.
+Intel usa `libva-intel-driver` (`i965`) para los ID PCI que `iHD` no admite (GPU anteriores a Broadwell y Cherry Trail, según la tabla de ID del kernel Linux) y para los nombres que reconoce la heurística HD/GMA/generación existente. Las demás GPU Intel usan `intel-media-driver` (`iHD`). Un perfil nuevo `/etc/profile.d/intel-gpu.sh` selecciona VA-API y `VDPAU_DRIVER=va_gl`; los perfiles existentes se conservan.
 
 ### PipeWire y Bluetooth
 
@@ -245,7 +245,7 @@ PipeWire, WirePlumber y pipewire-pulse funcionan **en la sesión del usuario**; 
 
 PipeWire inicia WirePlumber y la interfaz PulseAudio en el orden recomendado. Quedan preparadas las interfaces para aplicaciones PulseAudio y ALSA.
 
-En Plasma se enlaza `~/.config/autostart/pipewire.desktop` al archivo del paquete. Las configuraciones nuevas de Niri usan `spawn-at-startup "pipewire"`. Las nuevas de Sway incluyen `/etc/sway/config`, arrancan PipeWire e importan el entorno Wayland a D-Bus. Si ya hay configuración del compositor, se conserva y se avisa para integrar el arranque manualmente.
+En Plasma se enlaza `~/.config/autostart/pipewire.desktop` al archivo del paquete. Las configuraciones nuevas de Niri usan `spawn-at-startup "pipewire"`. Las nuevas de Sway incluyen `/etc/sway/config`, asignan `Mod+Return` y `Mod+d` a Kitty y Fuzzel, que sí se instalan (la configuración original espera foot y wmenu), arrancan PipeWire e importan el entorno Wayland a D-Bus. Si ya hay configuración del compositor, se conserva y se avisa para integrar el arranque manualmente.
 
 Si está instalado `pulseaudio` o existe un servicio global de audio, se avisa y se omite añadir arranque automático. Detén/desinstala PulseAudio y migra los servicios globales manualmente antes de usar PipeWire. Las configuraciones personalizadas y enlaces diferentes se conservan y pueden necesitar reconciliación. Si faltan los ejemplos de paquetes necesarios, también se omite el arranque automático.
 
@@ -268,7 +268,7 @@ dbus-run-session niri --session
 dbus-run-session sway
 ```
 
-También puedes usar la entrada adecuada del gestor de login. Verifica las entradas greetd/Noctalia por separado. El script no configura SDDM ni reemplaza el gestor de login existente.
+También puedes usar la entrada adecuada del gestor de login. Verifica las entradas greetd/Noctalia por separado. El script no configura SDDM ni reemplaza el gestor de login existente: si hay otro gestor activado, no configura ni activa greetd.
 
 | Escritorio | Backends y configuración de portales |
 | --- | --- |
@@ -292,7 +292,7 @@ Los demás servicios globales son `dbus`, el gestor de sesiones elegido, `blueto
 
 ### Preservación, idempotencia y simulación
 
-Se conservan archivos, enlaces personalizados (incluidos los rotos), wallpapers y entradas de servicio. Los archivos idénticos y enlaces esperados se reutilizan. Los nuevos archivos/directorios de usuario pertenecen al usuario de escritorio; no se hace `chown` recursivo de árboles existentes. Se omiten paquetes ya instalados. Una migración con copia de respaldo es la configuración predeterminada reconocible de greetd (`agreety --cmd /bin/sh`): al elegir Noctalia, se guarda una copia única `config.toml.void-desktop-setup.bak` y se configura `noctalia-greeter-session`. Una configuración personalizada o una copia ya existente impiden la migración automática; se avisa y no se activa un servicio greetd nuevo.
+Se conservan archivos, enlaces personalizados (incluidos los rotos), wallpapers y entradas de servicio. Los archivos idénticos y enlaces esperados se reutilizan. Los nuevos archivos/directorios de usuario pertenecen al usuario de escritorio; no se hace `chown` recursivo de árboles existentes. Se omiten paquetes ya instalados. Una migración con copia de respaldo es la configuración predeterminada reconocible de greetd (`agreety --cmd /bin/sh`): al elegir Noctalia, se guarda una copia única `config.toml.void-desktop-setup.bak` y se cambia su sesión a `noctalia-greeter-session`. Se mantiene la terminal virtual del paquete (`vt = 7`), porque los servicios agetty de Void ocupan tty1–tty6; se avisa si greetd comparte terminal con un agetty activado, como ocurre con el `vt = 1` que escribían versiones anteriores. Una configuración personalizada o una copia ya existente impiden la migración automática; se avisa y no se activa un servicio greetd nuevo.
 
 La configuración mínima nueva de Niri mantiene teclado `es` y atajos Kitty/Fuzzel. Al aceptar Noctalia, se arranca con `noctalia --daemon` si existe el binario. El greeter utiliza `noctalia-greeter-session` y una cuenta `_greeter` o `greeter` existente. El directorio de estado y el nuevo `greeter.toml` se crean con su propietario; las configuraciones personalizadas se conservan.
 
@@ -312,7 +312,7 @@ bash tests/mock-smoke-tests.sh
 shellcheck void-desktop-setup.sh tests/mock-smoke-tests.sh  # si está instalado
 ```
 
-El harness simula paquetes, grupos y servicios; las operaciones reales de archivos quedan en directorios temporales. Las ejecuciones de aplicación cargan el script real y sustituyen las comprobaciones de plataforma; los dry runs directos y por entrada estándar prueban la entrada normal, incluido el permiso de ejecución y la instalación canalizada. Se cubren Intel/AMD, generaciones NVIDIA, GPU desconocidas/mezcladas, cada escritorio, audio/Bluetooth/Vulkan, alternativas de sesión, red/conflictos/consentimiento/fallos, Noctalia, configuraciones/enlaces personalizados, segunda ejecución y snapshots de dry run. Las entradas tienen timeout para evitar bloqueos.
+El harness simula paquetes, grupos y servicios; las operaciones reales de archivos quedan en directorios temporales. Las ejecuciones de aplicación cargan el script real y sustituyen las comprobaciones de plataforma; los dry runs directos y por entrada estándar prueban la entrada normal, incluido el permiso de ejecución y la instalación canalizada. Se cubren Intel/AMD, generaciones NVIDIA, GPU desconocidas/mezcladas, cada escritorio, audio/Bluetooth/Vulkan, alternativas de sesión, red/conflictos/consentimiento/fallos, Noctalia, fallos del repositorio, configuraciones/enlaces personalizados, segunda ejecución y snapshots de dry run. Las entradas tienen timeout para evitar bloqueos.
 
 La ruta Niri + Noctalia se instaló en una VM live de Void con QEMU el 2026-10-04. El 2026-10-10 se verificaron el acceso gráfico, la sesión Niri con D-Bus de usuario, Noctalia, Kitty y el fondo incluido tanto en el greeter como en el escritorio, con KVM y VirtIO OpenGL. La configuración generada pasó `niri validate` y `noctalia config validate`. Queda por comprobar:
 

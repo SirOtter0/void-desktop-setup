@@ -32,6 +32,7 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 TTY_INPUT="${VDS_INPUT_FILE:-/dev/tty}"
 TTY_FD=""
+OS_RELEASE="${VDS_OS_RELEASE:-/etc/os-release}"
 SV_DIR="${VDS_SV_DIR:-/etc/sv}"
 SERVICE_DIR="${VDS_SERVICE_DIR:-/var/service}"
 NOCTALIA_REPO_CONF="${VDS_XBPS_REPO_CONF:-/etc/xbps.d/10-universalrepository.conf}"
@@ -218,6 +219,21 @@ install_packages() {
     run_cmd xbps-install -S -y "${filtered[@]}"
 }
 
+# `xbps-install -S` succeeds even if a repository is unreachable or lacks this
+# architecture, so ask for the packages before an install aborts the whole setup.
+packages_available() {
+    local pkg
+    if $DRY_RUN; then
+        return 0
+    fi
+    for pkg in "$@"; do
+        if ! xbps-query -p pkgver "$pkg" >/dev/null 2>&1 && ! xbps-query -R -p pkgver "$pkg" >/dev/null 2>&1; then
+            log_warn "→ $pkg unavailable for this architecture/libc/repository / no disponible"
+            return 1
+        fi
+    done
+}
+
 enable_service_if_exists() {
     local svc="$1"
     local source_path="$SV_DIR/$svc"
@@ -298,14 +314,19 @@ configure_noctalia_repo() {
             log_warn "→ Migrate the repository manually before installing Noctalia / migra el repositorio antes de instalar Noctalia"
             return 1
         fi
-        if [[ -f "$conf" ]] && grep -Eq '^[[:space:]]*repository=https://universalrepo\.pages\.dev/void/?([[:space:]]*(#.*)?)?$' "$conf"; then
+        if [[ -f "$conf" ]] && grep -Eq '^[[:space:]]*repository=https://(universalrepo\.pages\.dev|sourceforge\.net/projects/universalrepository/files)/void/?([[:space:]]*(#.*)?)?$' "$conf"; then
             existing_repo="$conf"
         fi
     done
     if [[ -n "$existing_repo" ]]; then
         log_info "→ UniversalRepository already configured / ya configurado: $existing_repo"
         # Let XBPS request key approval on the tty before package installs use -y.
-        run_cmd xbps-install -S <&"$TTY_FD"
+        if ! run_cmd xbps-install -S <&"$TTY_FD"; then
+            log_error "→ XBPS cannot use $existing_repo; every install fails until its key is accepted or that file is removed"
+            log_error "→ XBPS no puede usar $existing_repo; toda instalación fallará hasta aceptar su clave o eliminar ese archivo"
+            return 1
+        fi
+        packages_available noctalia noctalia-greeter
         return $?
     fi
     log_warn "Noctalia uses UniversalRepository (https://universalrepo.pages.dev/void): a third-party repository NOT maintained by Void Linux."
@@ -324,7 +345,32 @@ configure_noctalia_repo() {
     write_file "$NOCTALIA_REPO_CONF" <<'EOF_REPO' || return 1
 repository=https://universalrepo.pages.dev/void
 EOF_REPO
-    run_cmd xbps-install -S <&"$TTY_FD"
+    if ! run_cmd xbps-install -S <&"$TTY_FD" || ! packages_available noctalia noctalia-greeter; then
+        # Leaving it configured with a declined key would block every later install.
+        run_cmd rm -- "$NOCTALIA_REPO_CONF"
+        log_warn "→ UniversalRepository not usable; $NOCTALIA_REPO_CONF removed, Noctalia skipped / no utilizable; archivo eliminado, Noctalia omitido"
+        return 1
+    fi
+}
+
+require_void_linux() {
+    if $DRY_RUN; then
+        return 0
+    fi
+    if [[ ! -r "$OS_RELEASE" ]]; then
+        log_error "Error: $OS_RELEASE not found; cannot verify Void Linux"
+        log_error "Error: $OS_RELEASE no encontrado; no se puede verificar Void Linux"
+        exit 1
+    fi
+    local os_id
+    # Runtime distribution metadata, not a project shell source.
+    # shellcheck source=/dev/null
+    os_id="$(. "$OS_RELEASE" && echo "${ID:-}")"
+    if [[ "$os_id" != "void" ]]; then
+        log_error "Error: This script supports Void Linux only"
+        log_error "Error: Este script solo soporta Void Linux"
+        exit 1
+    fi
 }
 
 setup_preflight() {
@@ -351,21 +397,7 @@ setup_preflight() {
         exit 1
     fi
 
-    if [[ -r /etc/os-release ]]; then
-        local os_id
-        # Runtime distribution metadata, not a project shell source.
-        # shellcheck source=/dev/null
-        os_id="$(. /etc/os-release && echo "${ID:-}")"
-        if [[ "$os_id" != "void" && ! $DRY_RUN ]]; then
-            log_error "Error: This script supports Void Linux only"
-            log_error "Error: Este script solo soporta Void Linux"
-            exit 1
-        fi
-    elif ! $DRY_RUN; then
-        log_error "Error: /etc/os-release not found; cannot verify Void Linux"
-        log_error "Error: /etc/os-release no encontrado; no se puede verificar Void Linux"
-        exit 1
-    fi
+    require_void_linux
 
     if ! have_cmd lspci; then
         log_warn "lspci not found, installing pciutils... / lspci no encontrado, instalando pciutils..."
@@ -382,8 +414,8 @@ setup_preflight() {
 
 print_header() {
     echo -e "${BLUE}╔════════════════════════════════════════════════════════╗${NC}"
-    echo -e "${BLUE}║        Void Linux - Desktop Setup / Setup             ║${NC}"
-    echo -e "${BLUE}║        Minimal Desktop Environment / Escritorio       ║${NC}"
+    echo -e "${BLUE}║        Void Linux - Desktop Setup / Setup              ║${NC}"
+    echo -e "${BLUE}║        Minimal Desktop Environment / Escritorio        ║${NC}"
     echo -e "${BLUE}╚════════════════════════════════════════════════════════╝${NC}"
     echo ""
 }
@@ -393,7 +425,8 @@ detect_gpu() {
 
     local gpu_lines=()
     if have_cmd lspci; then
-        mapfile -t gpu_lines < <(lspci -nn 2>/dev/null | grep -E "VGA|3D|Display" || true)
+        # Match the PCI class only; "Core3D" sound cards and "3DNAND" SSDs are not GPUs.
+        mapfile -t gpu_lines < <(lspci -nn 2>/dev/null | grep -E '^[^[:space:]]+ (VGA compatible|3D|Display) controller' || true)
     fi
 
     local gpu_count="${#gpu_lines[@]}"
@@ -542,7 +575,9 @@ install_gpu_drivers() {
     if [[ "$gpu_lower" == *"intel"* ]]; then
         log_ok "→ Intel detected / detectada"
 
-        if [[ "$GPU" =~ (^|[[:space:]])HD[[:space:]]Graphics[[:space:]][1-6][0-9][0-9] || "$GPU" =~ (^|[[:space:]])HD[[:space:]]Graphics[[:space:]](2000|3000|4000|5000|510|520|530|540|550|5600|5700|5800|5900|6000|610|620|630|640|650) || "$GPU" =~ (GMA|Iron[[:space:]]Lake|Sandy[[:space:]]Bridge|Ivy[[:space:]]Bridge|Haswell|Broadwell|Skylake) ]]; then
+        # Names often omit the generation. iHD starts at Broadwell and skips Cherry Trail (22b0-22b3).
+        local pre_ihd_ids='\[8086:(004|01[0-6]|0[4acd][0-2]|0f3|113|22b|2[579ae].|35.|712|a0[01]).\]'
+        if [[ "$GPU" =~ $pre_ihd_ids || "$GPU" =~ (^|[[:space:]])HD[[:space:]]Graphics[[:space:]][1-6][0-9][0-9] || "$GPU" =~ (^|[[:space:]])HD[[:space:]]Graphics[[:space:]](2000|3000|4000|5000|510|520|530|540|550|5600|5700|5800|5900|6000|610|620|630|640|650) || "$GPU" =~ (GMA|Iron[[:space:]]Lake|Sandy[[:space:]]Bridge|Ivy[[:space:]]Bridge|Haswell|Broadwell|Skylake) ]]; then
             log_warn "→ Old Intel detected (pre-2018) / Intel antiguo detectado"
             install_packages mesa-dri vulkan-loader mesa-vulkan-intel intel-video-accel linux-firmware-intel libvdpau-va-gl libva-intel-driver
             write_file "$INTEL_CONF" <<'EOF_INTEL_OLD'
@@ -966,6 +1001,17 @@ is_setup_greeter_config() {
     ' "$target"
 }
 
+enabled_display_manager() {
+    local svc
+    for svc in emptty gdm lemurs lidm lightdm lxdm ly nodm sddm slim xdm; do
+        if service_enabled "$svc"; then
+            echo "$svc"
+            return 0
+        fi
+    done
+    return 1
+}
+
 configure_noctalia_assets() {
     if ! $WANTS_NOCTALIA || ! $NOCTALIA_READY; then
         return 0
@@ -993,6 +1039,13 @@ configure_noctalia_assets() {
         configure_noctalia_wallpaper "$wallpaper_path"
     fi
 
+    local display_manager
+    if display_manager="$(enabled_display_manager)"; then
+        log_warn "→ $display_manager is already enabled; Noctalia Greeter not configured. Disable $display_manager and rerun to use it"
+        log_warn "→ $display_manager ya está activado; no se configura Noctalia Greeter. Desactívalo y vuelve a ejecutar para usarlo"
+        return 0
+    fi
+
     if ! have_cmd noctalia-greeter-session; then
         log_warn "→ noctalia-greeter-session not found; greetd integration skipped"
         return 0
@@ -1009,6 +1062,11 @@ configure_noctalia_assets() {
         return 0
     fi
 
+    # Keep an existing vt. The default is Void's: agetty already owns tty1-6.
+    local vt
+    vt="$(awk -F'[=#]' '/^[[:space:]]*vt[[:space:]]*=/ { gsub(/[[:space:]]/, "", $2); print $2; exit }' "$GREETD_CONF" 2>/dev/null || true)"
+    vt="${vt:-7}"
+
     if is_stock_greetd_config; then
         local backup="${GREETD_CONF}.void-desktop-setup.bak"
         if [[ -e "$backup" || -L "$backup" ]]; then
@@ -1018,20 +1076,25 @@ configure_noctalia_assets() {
         run_cmd cp -p -- "$GREETD_CONF" "$backup"
         if ! $DRY_RUN; then
             # The packaged agreety default is the only existing file we migrate.
-            printf '[terminal]\nvt = 1\n\n[default_session]\ncommand = "%s"\nuser = "%s"\n' "$session_bin" "$greeter_user" > "$GREETD_CONF"
+            printf '[terminal]\nvt = %s\n\n[default_session]\ncommand = "%s"\nuser = "%s"\n' "$vt" "$session_bin" "$greeter_user" > "$GREETD_CONF"
         else
             echo "[dry-run] replace packaged greetd default: $GREETD_CONF"
         fi
     elif [[ ! -e "$GREETD_CONF" && ! -L "$GREETD_CONF" ]]; then
         if ! $DRY_RUN; then
             make_parent_dir "$GREETD_CONF"
-            printf '[terminal]\nvt = 1\n\n[default_session]\ncommand = "%s"\nuser = "%s"\n' "$session_bin" "$greeter_user" > "$GREETD_CONF"
+            printf '[terminal]\nvt = %s\n\n[default_session]\ncommand = "%s"\nuser = "%s"\n' "$vt" "$session_bin" "$greeter_user" > "$GREETD_CONF"
         else
             echo "[dry-run] write $GREETD_CONF"
         fi
     elif ! greetd_uses_noctalia "$session_bin" "$greeter_user"; then
         log_warn "→ Existing greetd configuration preserved; point its default session at $session_bin (user $greeter_user) manually"
         return 0
+    fi
+
+    if service_enabled "agetty-tty$vt"; then
+        log_warn "→ greetd shares tty$vt with agetty-tty$vt; set vt = 7 in $GREETD_CONF or disable agetty-tty$vt"
+        log_warn "→ greetd comparte tty$vt con agetty-tty$vt; pon vt = 7 en $GREETD_CONF o desactiva agetty-tty$vt"
     fi
 
     if [[ ! -d "$NOCTALIA_GREETER_DIR" ]]; then
@@ -1100,24 +1163,37 @@ EOF_GREETER
     log_ok "→ Noctalia Greeter greetd session configured / sesión greetd configurada"
 }
 
-configure_niri_session() {
-    $WANTS_NIRI && $NOCTALIA_READY || return 0
-    local packaged="$SYSTEM_WAYLAND_SESSIONS_DIR/niri.desktop"
-    local local_entry="$WAYLAND_SESSIONS_DIR/niri.desktop"
+# A user bus is not created by elogind or greetd's system service.
+add_session_bus() {
+    local name="$1" command="$2"
+    local packaged="$SYSTEM_WAYLAND_SESSIONS_DIR/$name.desktop"
+    local local_entry="$WAYLAND_SESSIONS_DIR/$name.desktop"
     if [[ -e "$local_entry" || -L "$local_entry" ]]; then
-        log_info "→ Existing local Niri session preserved: $local_entry"
+        log_info "→ Existing local ${name^} session preserved: $local_entry"
         return 0
     fi
     # Override only the stock command, retaining all other desktop entry fields.
-    # A user bus is not created by elogind or greetd's system service.
     if [[ ! -r "$packaged" ]] ||
        [[ "$(grep -c '^Exec=' "$packaged" || true)" != 1 ]] ||
-       ! grep -Eq '^Exec=(/usr/bin/)?niri --session$' "$packaged"; then
-        log_warn "→ Custom or missing Niri session preserved; ensure a user D-Bus session manually"
+       ! grep -Eq "^Exec=(/usr/bin/)?$command\$" "$packaged"; then
+        log_warn "→ Custom or missing ${name^} session preserved; ensure a user D-Bus session manually"
         return 0
     fi
-    write_file "$local_entry" < <(sed -E 's@^Exec=(/usr/bin/)?niri --session$@Exec=dbus-run-session /usr/bin/niri --session@' "$packaged")
-    log_info "→ Niri login session starts with a user D-Bus bus"
+    write_file "$local_entry" < <(sed -E "s@^Exec=(/usr/bin/)?$command\$@Exec=dbus-run-session /usr/bin/$command@" "$packaged")
+    log_info "→ ${name^} login session starts with a user D-Bus bus"
+}
+
+configure_greeter_sessions() {
+    # The greeter may come from an earlier run that did not select this compositor.
+    if ! $NOCTALIA_READY && ! xbps-query -p pkgver noctalia-greeter >/dev/null 2>&1; then
+        return 0
+    fi
+    if $WANTS_NIRI; then
+        add_session_bus niri "niri --session"
+    fi
+    if $WANTS_SWAY; then
+        add_session_bus sway sway
+    fi
 }
 
 append_session_startup() {
@@ -1198,6 +1274,9 @@ EOF_NIRI
         else
             write_file "$sway_cfg" <<'EOF_SWAY'
 include /etc/sway/config
+# The default config expects foot and wmenu; use the terminal and launcher installed here.
+bindsym --no-warn $mod+Return exec kitty
+bindsym --no-warn $mod+d exec fuzzel
 exec dbus-update-activation-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP=sway
 EOF_SWAY
             if $AUDIO_AUTOSTART; then
@@ -1262,7 +1341,7 @@ print_summary() {
 
     echo "  Audio: wpctl status; pactl info (pulseaudio-utils). Review warnings about preserved configurations."
     echo "  TTY sessions: dbus-run-session niri --session; dbus-run-session sway (XDG_RUNTIME_DIR required)."
-    if $WANTS_NOCTALIA; then
+    if $GREETER_CONFIGURED; then
         echo "  2. Login at Noctalia Greeter / Inicia sesión en Noctalia Greeter"
         echo "  3. Validate session entries manually / Valida sesiones manualmente"
     else
@@ -1285,7 +1364,7 @@ main() {
     install_essentials
     configure_network
     configure_noctalia_assets
-    configure_niri_session
+    configure_greeter_sessions
     enable_core_services
     configure_shell_files
     print_summary
