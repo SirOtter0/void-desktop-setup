@@ -54,6 +54,26 @@ NOCTALIA_GREETER_DIR="${VDS_NOCTALIA_GREETER_DIR:-/var/lib/noctalia-greeter}"
 XORG_CONF_DIR="${VDS_XORG_CONF_DIR:-/etc/X11/xorg.conf.d}"
 RC_CONF="${VDS_RC_CONF:-/etc/rc.conf}"
 
+# en or es; empty until the user chooses / vacío hasta que el usuario elige
+UI_LANG=""
+
+# XKB layout, console keymap and name of each keyboard / Código XKB, mapa de la consola y nombre de cada teclado
+KEYBOARDS=(
+    "es|es|Spanish (Spain)|Español (España)"
+    "latam|la-latin1|Spanish (Latin America)|Español (Latinoamérica)"
+    "us|us|English (US)|Inglés (EE. UU.)"
+    "gb|uk|English (UK)|Inglés (Reino Unido)"
+    "fr|fr|French|Francés"
+    "de|de|German|Alemán"
+    "it|it|Italian|Italiano"
+    "pt|pt-latin1|Portuguese (Portugal)|Portugués (Portugal)"
+    "br|br-abnt2|Portuguese (Brazil)|Portugués (Brasil)"
+)
+KEYBOARD=""
+CONSOLE_KEYMAP=""
+KEYBOARD_NAME=""
+PASSWORD_KEYBOARD_CHANGED=false
+
 CURRENT_USER=""
 CURRENT_HOME=""
 GPU=""
@@ -91,24 +111,39 @@ have_cmd() {
     command -v "$1" >/dev/null 2>&1
 }
 
+# Messages take the English text and the Spanish one, and show the language the user chose.
+# Until then, they show both.
+text() {
+    case "$UI_LANG" in
+        en) printf '%s' "$1" ;;
+        es) printf '%s' "$2" ;;
+        *) printf '%s\n%s' "$1" "$2" ;;
+    esac
+}
+
+say() {
+    text "$@"
+    echo ""
+}
+
 log_step() {
-    echo -e "${YELLOW}$1${NC}"
+    echo -e "${YELLOW}$(text "$@")${NC}"
 }
 
 log_info() {
-    echo -e "${BLUE}$1${NC}"
+    echo -e "${BLUE}$(text "$@")${NC}"
 }
 
 log_ok() {
-    echo -e "${GREEN}$1${NC}"
+    echo -e "${GREEN}$(text "$@")${NC}"
 }
 
 log_warn() {
-    echo -e "${YELLOW}$1${NC}"
+    echo -e "${YELLOW}$(text "$@")${NC}"
 }
 
 log_error() {
-    echo -e "${RED}$1${NC}"
+    echo -e "${RED}$(text "$@")${NC}"
 }
 
 run_cmd() {
@@ -134,16 +169,19 @@ make_parent_dir() {
     fi
 }
 
-# Existing files (including dangling symlinks) always belong to the user.
+# Existing files (including dangling symlinks) belong to the user, unless the caller says "replace".
 write_file() {
-    local target="$1" content
+    local target="$1" mode="${2:-}" content
     content="$(cat)"
     if [[ -e "$target" || -L "$target" ]]; then
         if [[ ! -L "$target" && -f "$target" ]] && cmp -s "$target" <(printf '%s\n' "$content"); then
             return 0
         fi
-        log_warn "→ Preserving existing configuration / Conservando configuración existente: $target; review manually / revisar manualmente"
-        return 0
+        if [[ "$mode" != replace ]]; then
+            log_warn "→ Preserving existing configuration: $target; review it manually" \
+                "→ Se conserva la configuración existente: $target; revísala a mano"
+            return 0
+        fi
     fi
     if $DRY_RUN; then
         echo "[dry-run] write $target"
@@ -162,11 +200,13 @@ link_if_absent() {
         return 0
     fi
     if [[ -e "$target" || -L "$target" ]]; then
-        log_warn "→ Preserving existing configuration / Conservando configuración existente: $target; expected $source, review manually"
+        log_warn "→ Preserving existing configuration: $target; expected $source, review it manually" \
+            "→ Se conserva la configuración existente: $target; se esperaba $source, revísala a mano"
         return 0
     fi
     if [[ ! -f "$source" && $DRY_RUN == false ]]; then
-        log_warn "→ Missing package example $source; skipping $target"
+        log_warn "→ Missing package example $source; skipping $target" \
+            "→ Falta el ejemplo del paquete $source; se omite $target"
         return 0
     fi
     make_parent_dir "$target"
@@ -179,7 +219,8 @@ link_if_absent() {
 add_user_group() {
     local group="$1"
     if ! getent group "$group" >/dev/null; then
-        log_warn "→ Group $group unavailable; after package installation add $CURRENT_USER manually if needed"
+        log_warn "→ Group $group unavailable; after package installation add $CURRENT_USER manually if needed" \
+            "→ El grupo $group no existe; si hace falta, añade a $CURRENT_USER a mano tras instalar los paquetes"
         return 0
     fi
     if [[ " $(id -nG "$CURRENT_USER") " != *" $group "* ]]; then
@@ -195,15 +236,15 @@ read_line_from_tty() {
     local __result_var="$1"
     local -n __result_ref="$__result_var"
     if [[ -z "$TTY_FD" ]]; then
-        log_error "Error: Interactive input is required and $TTY_INPUT is not readable"
-        log_error "Error: Se requiere entrada interactiva y $TTY_INPUT no es legible"
+        log_error "Error: Interactive input is required and $TTY_INPUT is not readable" \
+            "Error: Se requiere entrada interactiva y $TTY_INPUT no es legible"
         exit 1
     fi
     # Questions repeat until the answer is valid, so the end of the input must stop here.
     if ! IFS= read -r __result_ref <&"$TTY_FD"; then
         echo ""
-        log_error "Error: Input ended before every question was answered"
-        log_error "Error: La entrada terminó antes de responder a todas las preguntas"
+        log_error "Error: Input ended before every question was answered" \
+            "Error: La entrada terminó antes de responder a todas las preguntas"
         exit 1
     fi
 }
@@ -217,7 +258,7 @@ ask_numbers() {
         read -r -a CHOICES <<< "$line"
         for option in "${CHOICES[@]}"; do
             if [[ "$option" != [1-9] || "$option" -gt "$max" ]]; then
-                log_warn "  \"$option\" is not an option, try again / no es una opción, prueba otra vez"
+                log_warn "  \"$option\" is not an option, try again" "  \"$option\" no es una opción, prueba otra vez"
                 continue 2
             fi
         done
@@ -225,17 +266,26 @@ ask_numbers() {
     done
 }
 
-# Enter means no. Every question is also in Spanish, so a Spanish yes is valid too.
+# Like ask_numbers, for questions with a single answer.
+ask_one_number() {
+    ask_numbers "$1"
+    while [[ ${#CHOICES[@]} -gt 1 ]]; do
+        log_warn "  Choose only one" "  Elige solo uno"
+        ask_numbers "$1"
+    done
+}
+
+# Enter means no. A yes in either language is valid.
 ask_yes_no() {
     local answer
     while true; do
-        printf '  %s (y/N): ' "$1"
+        printf '  %s: ' "$(text "$1 (y/N)" "$2 (s/N)")"
         read_line_from_tty answer
         case "${answer,,}" in
             y|yes|s|si|sí) return 0 ;;
             ''|n|no) return 1 ;;
         esac
-        log_warn "  \"$answer\": answer y or n / responde y o n"
+        log_warn "  \"$answer\": answer y or n" "  \"$answer\": responde s o n"
     done
 }
 
@@ -270,7 +320,8 @@ packages_available() {
     fi
     for pkg in "$@"; do
         if ! xbps-query -p pkgver "$pkg" >/dev/null 2>&1 && ! xbps-query -R -p pkgver "$pkg" >/dev/null 2>&1; then
-            log_warn "→ $pkg unavailable for this architecture/libc/repository / no disponible"
+            log_warn "→ $pkg unavailable for this architecture/libc/repository" \
+                "→ $pkg no está disponible para esta arquitectura, libc o repositorio"
             return 1
         fi
     done
@@ -288,7 +339,8 @@ enable_service_if_exists() {
 
     if service_enabled "$svc"; then
         if [[ ! -L "$link_path" || "$(readlink -f "$link_path")" != "$(readlink -f "$source_path")" ]]; then
-            log_warn "→ Preserving existing service entry $link_path; review manually"
+            log_warn "→ Preserving existing service entry $link_path; review it manually" \
+                "→ Se conserva el servicio existente $link_path; revísalo a mano"
             SKIPPED_SERVICES+=("$svc")
             return 1
         fi
@@ -298,7 +350,8 @@ enable_service_if_exists() {
     fi
 
     if [[ -e "$source_path/down" ]]; then
-        log_warn "→ $svc has a runit down flag; preserved, start it manually when ready"
+        log_warn "→ $svc has a runit down flag; preserved, start it manually when ready" \
+            "→ $svc tiene un archivo down de runit; se conserva, arráncalo a mano cuando quieras"
     fi
     if [[ " ${ENABLED_SERVICES[*]} " != *" $svc "* ]]; then
         ENABLED_SERVICES+=("$svc")
@@ -322,8 +375,8 @@ resolve_desktop_user() {
     fi
 
     if [[ -z "$CURRENT_USER" || "$CURRENT_USER" == "root" ]]; then
-        log_error "Error: Could not detect non-root desktop user"
-        log_error "Error: No se pudo detectar un usuario de escritorio no-root"
+        log_error "Error: Could not detect non-root desktop user" \
+            "Error: No se pudo detectar un usuario de escritorio que no sea root"
         exit 1
     fi
 
@@ -334,13 +387,13 @@ resolve_desktop_user() {
     fi
 
     if [[ -z "$CURRENT_HOME" ]]; then
-        log_error "Error: Could not resolve home directory for $CURRENT_USER"
-        log_error "Error: No se pudo resolver el directorio home de $CURRENT_USER"
+        log_error "Error: Could not resolve home directory for $CURRENT_USER" \
+            "Error: No se encuentra la carpeta personal de $CURRENT_USER"
         exit 1
     fi
 
-    log_ok "User detected / Usuario detectado: $CURRENT_USER"
-    log_ok "Home detected / Home detectado: $CURRENT_HOME"
+    log_ok "User detected: $CURRENT_USER" "Usuario detectado: $CURRENT_USER"
+    log_ok "Home detected: $CURRENT_HOME" "Carpeta personal: $CURRENT_HOME"
 }
 
 has_window_manager() {
@@ -394,7 +447,7 @@ drop_choice() {
         $choice || return 0
         choice=false
     fi
-    log_warn "→ $1 skipped / omitido"
+    log_warn "→ $1 skipped" "→ Se omite $1"
 }
 
 drop_repository_choices() {
@@ -418,8 +471,9 @@ ask_repository() {
             continue
         fi
         if [[ -f "$conf" ]] && grep -Eq '^[[:space:]]*repository=https://repo\.voiders\.dev(/[^[:space:]#]*)?([[:space:]]*(#.*)?)?$' "$conf"; then
-            log_warn "→ Legacy repo.voiders.dev entry found / repositorio antiguo detectado: $conf"
-            log_warn "→ Migrate the repository manually before installing Noctalia / migra el repositorio antes de instalar Noctalia"
+            log_warn "→ Legacy repo.voiders.dev entry found: $conf" "→ Repositorio antiguo (repo.voiders.dev) en $conf"
+            log_warn "→ Migrate the repository manually before installing Noctalia" \
+                "→ Cambia a mano ese repositorio por el nuevo antes de instalar Noctalia"
             drop_repository_choices
             return 0
         fi
@@ -431,15 +485,16 @@ ask_repository() {
         return 0
     fi
     if [[ -e "$NOCTALIA_REPO_CONF" || -L "$NOCTALIA_REPO_CONF" ]]; then
-        log_warn "→ Preserving $NOCTALIA_REPO_CONF; configure the repository manually"
+        log_warn "→ Preserving $NOCTALIA_REPO_CONF; configure the repository manually" \
+            "→ Se conserva $NOCTALIA_REPO_CONF; configura el repositorio a mano"
         drop_repository_choices
         return 0
     fi
 
     echo ""
-    log_warn "Noctalia, Noctalia Greeter and Umbriel use UniversalRepository (https://universalrepo.pages.dev/void): a third-party repository NOT maintained by Void Linux."
-    log_warn "Noctalia, Noctalia Greeter y Umbriel usan UniversalRepository (https://universalrepo.pages.dev/void): repositorio de terceros NO mantenido oficialmente por Void Linux."
-    if ask_yes_no "Add this third-party repository? / ¿Añadir este repositorio de terceros?"; then
+    log_warn "Noctalia, Noctalia Greeter and Umbriel use UniversalRepository (https://universalrepo.pages.dev/void): a third-party repository NOT maintained by Void Linux." \
+        "Noctalia, Noctalia Greeter y Umbriel usan UniversalRepository (https://universalrepo.pages.dev/void): repositorio de terceros NO mantenido oficialmente por Void Linux."
+    if ask_yes_no "Add this third-party repository?" "¿Añadir este repositorio de terceros?"; then
         ADD_REPO=true
     else
         drop_repository_choices
@@ -447,9 +502,9 @@ ask_repository() {
 }
 
 prepare_repository() {
-    log_step "[1/8] Preparing repositories / Preparando repositorios..."
+    log_step "[1/8] Preparing repositories..." "[1/8] Preparando repositorios..."
     if ! needs_universal_repository; then
-        log_info "→ No extra repository needed / No hace falta ningún repositorio adicional"
+        log_info "→ No extra repository needed" "→ No hace falta ningún repositorio adicional"
         return 0
     fi
     if $ADD_REPO; then
@@ -472,23 +527,24 @@ EOF_REPO
     elif $ADD_REPO; then
         drop_repository_choices
     else
-        log_error "→ XBPS cannot use $EXISTING_REPO; every install fails until its key is accepted or that file is removed"
-        log_error "→ XBPS no puede usar $EXISTING_REPO; toda instalación fallará hasta aceptar su clave o eliminar ese archivo"
+        log_error "→ XBPS cannot use $EXISTING_REPO; every install fails until its key is accepted or that file is removed" \
+            "→ XBPS no puede usar $EXISTING_REPO; toda instalación fallará hasta aceptar su clave o eliminar ese archivo"
         exit 1
     fi
     if $WANTS_NOCTALIA && ! has_window_manager; then
-        log_warn "→ No window manager left for Noctalia / No queda ningún gestor de ventanas para Noctalia"
+        log_warn "→ No window manager left for Noctalia" "→ No queda ningún gestor de ventanas para Noctalia"
         drop_choice Noctalia
     fi
 
     if $ADD_REPO && ! needs_universal_repository; then
         # Leaving it configured with a declined key would block every later install.
         run_cmd rm -- "$NOCTALIA_REPO_CONF"
-        log_warn "→ UniversalRepository not usable; $NOCTALIA_REPO_CONF removed / no utilizable; archivo eliminado"
+        log_warn "→ UniversalRepository not usable; $NOCTALIA_REPO_CONF removed" \
+            "→ No se puede usar UniversalRepository; se elimina $NOCTALIA_REPO_CONF"
     fi
     if ! has_desktop; then
-        log_error "Error: Umbriel was the only window manager selected; nothing left to install"
-        log_error "Error: Umbriel era el único gestor de ventanas elegido; no queda nada que instalar"
+        log_error "Error: Umbriel was the only window manager selected; nothing left to install" \
+            "Error: Umbriel era el único gestor de ventanas elegido; no queda nada que instalar"
         exit 1
     fi
 }
@@ -498,8 +554,8 @@ require_void_linux() {
         return 0
     fi
     if [[ ! -r "$OS_RELEASE" ]]; then
-        log_error "Error: $OS_RELEASE not found; cannot verify Void Linux"
-        log_error "Error: $OS_RELEASE no encontrado; no se puede verificar Void Linux"
+        log_error "Error: $OS_RELEASE not found; cannot verify Void Linux" \
+            "Error: $OS_RELEASE no encontrado; no se puede verificar Void Linux"
         exit 1
     fi
     local os_id
@@ -507,8 +563,8 @@ require_void_linux() {
     # shellcheck source=/dev/null
     os_id="$(. "$OS_RELEASE" && echo "${ID:-}")"
     if [[ "$os_id" != "void" ]]; then
-        log_error "Error: This script supports Void Linux only"
-        log_error "Error: Este script solo soporta Void Linux"
+        log_error "Error: This script supports Void Linux only" \
+            "Error: Este script solo soporta Void Linux"
         exit 1
     fi
 }
@@ -516,40 +572,110 @@ require_void_linux() {
 setup_preflight() {
     if [[ "$EUID" -ne 0 ]]; then
         if ! $DRY_RUN || [[ "${VDS_ALLOW_NON_ROOT:-0}" != "1" ]]; then
-            log_error "Error: This script must be run as root"
-            log_error "Error: Este script debe ejecutarse como root"
+            log_error "Error: This script must be run as root" \
+                "Error: Este script debe ejecutarse como root"
             echo "Usage / Uso: sudo ./void-desktop-setup.sh"
             exit 1
         fi
-        log_warn "[dry-run] Running non-root test mode / modo de prueba no-root"
+        log_warn "[dry-run] Running in non-root test mode" "[dry-run] Modo de prueba sin root"
     fi
 
     if [[ ! -r "$TTY_INPUT" ]]; then
-        log_error "Error: Interactive mode requires a readable tty source ($TTY_INPUT)"
-        log_error "Error: El modo interactivo requiere una fuente tty legible ($TTY_INPUT)"
+        log_error "Error: Interactive mode requires a readable tty source ($TTY_INPUT)" \
+            "Error: El modo interactivo requiere una fuente tty legible ($TTY_INPUT)"
         exit 1
     fi
     exec {TTY_FD}<"$TTY_INPUT"
 
     if ! have_cmd xbps-install || ! have_cmd xbps-query; then
-        log_error "Error: xbps-install / xbps-query not found"
-        log_error "Error: xbps-install / xbps-query no encontrados"
+        log_error "Error: xbps-install / xbps-query not found" "Error: No se encuentran xbps-install / xbps-query"
         exit 1
     fi
 
     require_void_linux
+}
 
-    if ! have_cmd lspci; then
-        log_warn "lspci not found, installing pciutils... / lspci no encontrado, instalando pciutils..."
-        install_packages pciutils
+# Everything after this question is in the chosen language.
+ask_language() {
+    local default=1 locale="${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}"
+    if [[ "$locale" == es* ]]; then
+        default=2
+    fi
+    echo -e "${YELLOW}Language / Idioma${NC}"
+    echo "  1) English"
+    echo "  2) Español"
+    if [[ "$default" == 2 ]]; then
+        echo "  Enter = Español"
+    else
+        echo "  Enter = English"
+    fi
+    ask_one_number 2
+    if [[ "${CHOICES[0]:-$default}" == 2 ]]; then
+        UI_LANG=es
+    else
+        UI_LANG=en
+    fi
+    echo ""
+}
+
+# Prints the keymap of the console; without one, the kernel uses us.
+console_keymap() {
+    local keymap
+    keymap="$(sed -n "s/^[[:space:]]*KEYMAP=[\"']\{0,1\}\([^\"'#[:space:]]*\).*/\1/p" "$RC_CONF" 2>/dev/null | tail -n 1 || true)"
+    echo "${keymap:-us}"
+}
+
+# Prints the position in KEYBOARDS of a console keymap, whatever its variant: "de-latin1" is also German.
+keymap_position() {
+    local position keymap
+    for position in "${!KEYBOARDS[@]}"; do
+        IFS='|' read -r _ keymap _ <<< "${KEYBOARDS[position]}"
+        if [[ "${keymap%%-*}" == "${1%%-*}" ]]; then
+            echo "$position"
+            return 0
+        fi
+    done
+    return 1
+}
+
+ask_keyboard() {
+    local keymap position en es
+    keymap="$(console_keymap)"
+    # us is also the keymap of a console that nobody configured, so then the language decides.
+    if [[ "$keymap" == us ]] || ! keymap_position "$keymap" >/dev/null; then
+        keymap="$(text us es)"
     fi
 
-    if ! have_cmd lspci; then
-        log_warn "lspci is still unavailable; GPU detection will fall back to unknown"
-        log_warn "lspci aún no está disponible; la detección de GPU será desconocida"
+    echo ""
+    log_step "Keyboard" "Teclado"
+    for position in "${!KEYBOARDS[@]}"; do
+        IFS='|' read -r _ _ en es <<< "${KEYBOARDS[position]}"
+        say "  $((position + 1))) $en" "  $((position + 1))) $es"
+    done
+    say "  For the login screen, the console and the new desktop configurations" \
+        "  Para la pantalla de inicio de sesión, la consola y los escritorios nuevos"
+    position="$(keymap_position "$keymap")"
+    IFS='|' read -r _ _ en es <<< "${KEYBOARDS[position]}"
+    say "  Only one number; Enter = $en" "  Un solo número; Enter = $es"
+    ask_one_number "${#KEYBOARDS[@]}"
+    if [[ ${#CHOICES[@]} -gt 0 ]]; then
+        position=$((CHOICES[0] - 1))
     fi
+    IFS='|' read -r KEYBOARD CONSOLE_KEYMAP en es <<< "${KEYBOARDS[position]}"
+    KEYBOARD_NAME="$(text "$en" "$es")"
+}
 
-    resolve_desktop_user
+# The GPU question needs lspci, so this is the only package that can be installed before the summary.
+install_lspci() {
+    if have_cmd lspci; then
+        return 0
+    fi
+    log_warn "lspci not found, installing pciutils..." "No se encuentra lspci, instalando pciutils..."
+    install_packages pciutils
+    if ! have_cmd lspci; then
+        log_warn "lspci is still unavailable; GPU detection will fall back to unknown" \
+            "lspci sigue sin estar disponible; no se podrá detectar la GPU"
+    fi
 }
 
 print_header() {
@@ -562,7 +688,7 @@ print_header() {
 
 detect_gpu() {
     echo ""
-    log_step "GPU"
+    log_step "GPU" "GPU"
 
     local gpu_lines=()
     if have_cmd lspci; then
@@ -571,7 +697,7 @@ detect_gpu() {
     fi
 
     local gpu_count="${#gpu_lines[@]}"
-    echo "  GPUs detected / GPUs detectadas: $gpu_count"
+    say "  GPUs detected: $gpu_count" "  GPU detectadas: $gpu_count"
 
     if [[ "$gpu_count" -gt 0 ]]; then
         local line
@@ -581,7 +707,7 @@ detect_gpu() {
     fi
 
     if [[ "$gpu_count" -eq 0 ]]; then
-        log_warn "⚠️  WARNING / ADVERTENCIA: No GPUs detected"
+        log_warn "⚠️  WARNING: No GPUs detected" "⚠️  AVISO: No se ha detectado ninguna GPU"
         GPU=""
         return 0
     fi
@@ -589,16 +715,16 @@ detect_gpu() {
     local selected_gpu="${gpu_lines[0]}"
 
     if [[ "$gpu_count" -gt 1 ]]; then
-        log_warn "⚠️  Multiple GPUs detected / Múltiples GPUs detectadas"
+        log_warn "⚠️  Multiple GPUs detected" "⚠️  Hay varias GPU"
         echo ""
-        echo "  Select primary GPU / Selecciona GPU principal:"
-        echo "  1) Dedicated GPU (NVIDIA/AMD) / GPU dedicada"
-        echo "  2) Integrated GPU (Intel/AMD) / GPU integrada"
-        echo "  3) Both (hybrid/PRIME) / Ambas (híbrido)"
+        say "  Select the primary GPU:" "  Elige la GPU principal:"
+        say "  1) Dedicated GPU (NVIDIA/AMD)" "  1) GPU dedicada (NVIDIA/AMD)"
+        say "  2) Integrated GPU (Intel/AMD)" "  2) GPU integrada (Intel/AMD)"
+        say "  3) Both (hybrid/PRIME)" "  3) Ambas (híbrido/PRIME)"
 
         ask_numbers 3
         while [[ ${#CHOICES[@]} -ne 1 ]]; do
-            log_warn "  Choose one number / Elige un número"
+            log_warn "  Choose one number" "  Elige un número"
             ask_numbers 3
         done
 
@@ -654,7 +780,8 @@ install_nvidia_driver() {
         [[ "${line,,}" == *nvidia* ]] || continue
         candidate="$(nvidia_driver_for_gpu "$line")"
         if [[ -z "$candidate" || ( -n "$branch" && "$branch" != "$candidate" ) ]]; then
-            log_warn "→ NVIDIA generation unknown, unsupported or mixed; using Mesa/Nouveau. Review installed NVIDIA blacklists manually."
+            log_warn "→ NVIDIA generation unknown, unsupported or mixed; using Mesa/Nouveau. Review installed NVIDIA blacklists manually." \
+                "→ Generación de NVIDIA desconocida, no compatible o mezclada; se usa Mesa/Nouveau. Revisa a mano los bloqueos (blacklist) de módulos de NVIDIA."
             install_packages mesa-dri vulkan-loader
             return 0
         fi
@@ -663,7 +790,8 @@ install_nvidia_driver() {
 
     for other in nvidia nvidia580 nvidia470 nvidia390; do
         if [[ "$other" != "$branch" ]] && xbps-query -p pkgver "$other" >/dev/null 2>&1; then
-            log_warn "→ Existing $other conflicts with $branch; preserve it and reconcile drivers manually"
+            log_warn "→ Existing $other conflicts with $branch; preserve it and reconcile drivers manually" \
+                "→ $other, ya instalado, es incompatible con $branch; se conserva, resuelve los drivers a mano"
             return 0
         fi
     done
@@ -671,11 +799,12 @@ install_nvidia_driver() {
     install_packages void-repo-nonfree
     run_cmd xbps-install -S <&"$TTY_FD"
     if ! $DRY_RUN && ! xbps-query -R -p pkgver "$branch" >/dev/null 2>&1; then
-        log_warn "→ $branch unavailable for this architecture/libc/repository; using Mesa/Nouveau. Review NVIDIA blacklists manually."
+        log_warn "→ $branch unavailable for this architecture/libc/repository; using Mesa/Nouveau. Review NVIDIA blacklists manually." \
+            "→ $branch no está disponible para esta arquitectura, libc o repositorio; se usa Mesa/Nouveau. Revisa a mano los bloqueos (blacklist) de módulos de NVIDIA."
         install_packages mesa-dri vulkan-loader
         return 0
     fi
-    log_info "→ NVIDIA branch / Rama NVIDIA: $branch"
+    log_info "→ NVIDIA branch: $branch" "→ Rama NVIDIA: $branch"
     # nvidia-settings is a binary bundled inside each driver, not a separate package.
     install_packages "$branch" "${branch}-opencl" vulkan-loader
     NVIDIA_DRIVER="$branch"
@@ -683,38 +812,41 @@ install_nvidia_driver() {
         write_file "$NVIDIA_CONF" <<'EOF_NVIDIA'
 options nvidia-drm modeset=1
 EOF_NVIDIA
-        log_info "  Note: module options only; kernel cmdline is not modified. Existing options are preserved."
+        log_info "  Note: module options only; kernel cmdline is not modified. Existing options are preserved." \
+            "  Nota: solo opciones del módulo; no se cambia la línea de comandos del kernel. Se conservan las opciones existentes."
     fi
     if [[ "$branch" == nvidia390 || "$branch" == nvidia470 ]]; then
-        log_warn "→ Legacy $branch lacks GBM for Niri/Sway/Umbriel; use Nouveau or a compatible X11 session."
+        log_warn "→ Legacy $branch lacks GBM for Niri/Sway/Umbriel; use Nouveau or a compatible X11 session." \
+            "→ La rama antigua $branch no tiene GBM para Niri/Sway/Umbriel; usa Nouveau o una sesión X11 compatible."
     fi
 }
 
 install_gpu_drivers() {
-    log_step "[2/8] Installing GPU drivers / Instalando drivers de GPU..."
+    log_step "[2/8] Installing GPU drivers..." "[2/8] Instalando drivers de GPU..."
 
     local gpu_lower="${GPU,,}"
     local recognized=false
 
     if [[ -z "$gpu_lower" ]]; then
-        log_warn "→ No GPU identified, installing basic Mesa drivers / Sin GPU identificada, instalando Mesa básico"
+        log_warn "→ No GPU identified, installing basic Mesa drivers" \
+            "→ Sin GPU identificada, instalando los drivers básicos de Mesa"
         install_packages mesa-dri vulkan-loader
         return 0
     fi
 
     if [[ "$gpu_lower" =~ (^|[^a-z])(amd|ati)([^a-z]|$) ]]; then
-        log_ok "→ AMD/ATI detected / detectada"
+        log_ok "→ AMD/ATI detected" "→ AMD/ATI detectada"
         install_packages mesa-dri vulkan-loader mesa-vulkan-radeon mesa-vaapi linux-firmware-amd
         recognized=true
     fi
 
     if [[ "$gpu_lower" == *"intel"* ]]; then
-        log_ok "→ Intel detected / detectada"
+        log_ok "→ Intel detected" "→ Intel detectada"
 
         # Names often omit the generation. iHD starts at Broadwell and skips Cherry Trail (22b0-22b3).
         local pre_ihd_ids='\[8086:(004|01[0-6]|0[4acd][0-2]|0f3|113|22b|2[579ae].|35.|712|a0[01]).\]'
         if [[ "$GPU" =~ $pre_ihd_ids || "$GPU" =~ (^|[[:space:]])HD[[:space:]]Graphics[[:space:]][1-6][0-9][0-9] || "$GPU" =~ (^|[[:space:]])HD[[:space:]]Graphics[[:space:]](2000|3000|4000|5000|510|520|530|540|550|5600|5700|5800|5900|6000|610|620|630|640|650) || "$GPU" =~ (GMA|Iron[[:space:]]Lake|Sandy[[:space:]]Bridge|Ivy[[:space:]]Bridge|Haswell|Broadwell|Skylake) ]]; then
-            log_warn "→ Old Intel detected (pre-2018) / Intel antiguo detectado"
+            log_warn "→ Old Intel detected (pre-2018)" "→ Intel antigua detectada (anterior a 2018)"
             install_packages mesa-dri vulkan-loader mesa-vulkan-intel intel-video-accel linux-firmware-intel libvdpau-va-gl libva-intel-driver
             write_file "$INTEL_CONF" <<'EOF_INTEL_OLD'
 # Intel GPU (old / antiguo)
@@ -722,7 +854,7 @@ export LIBVA_DRIVER_NAME=i965
 export VDPAU_DRIVER=va_gl
 EOF_INTEL_OLD
         else
-            log_ok "→ Modern Intel detected / Intel moderno detectado"
+            log_ok "→ Modern Intel detected" "→ Intel moderna detectada"
             install_packages mesa-dri vulkan-loader mesa-vulkan-intel intel-video-accel linux-firmware-intel libvdpau-va-gl intel-media-driver
             write_file "$INTEL_CONF" <<'EOF_INTEL_MODERN'
 # Intel GPU (modern / moderno)
@@ -741,7 +873,7 @@ EOF_INTEL_MODERN
         return 0
     fi
 
-    log_warn "→ Unknown GPU / GPU desconocida, installing basic drivers"
+    log_warn "→ Unknown GPU, installing basic drivers" "→ GPU desconocida, instalando los drivers básicos"
     install_packages mesa-dri vulkan-loader
 }
 
@@ -749,26 +881,23 @@ EOF_INTEL_MODERN
 ask_greeter() {
     local active other
     echo ""
-    log_step "Greeter / Pantalla de inicio de sesión"
+    log_step "Greeter (login screen)" "Greeter (pantalla de inicio de sesión)"
     echo "  1) Noctalia Greeter (UniversalRepository)"
+    say "     Graphical, by the Noctalia project" "     Gráfico, del proyecto Noctalia"
     echo "  2) SDDM"
-    echo "     Graphical, KDE's usual one; also installs Xorg, which it needs"
-    echo "     Gráfico, el habitual de KDE; instala también Xorg, que necesita"
+    say "     Graphical, KDE's usual one; also installs Xorg, which it needs" \
+        "     Gráfico, el habitual de KDE; instala también Xorg, que necesita"
     echo "  3) tuigreet"
-    echo "     Text mode, the lightest / En modo texto, el más ligero"
+    say "     Text mode, the lightest" "     En modo texto, el más ligero"
     if active="$(enabled_login_manager)"; then
-        echo "  Only one number / Un solo número; Enter = keep $active / conservar $active"
+        say "  Only one number; Enter = keep $active" "  Un solo número; Enter = conservar $active"
     else
-        echo "  Only one number; Enter = none, you log in on the console"
-        echo "  Un solo número; Enter = ninguno, inicias sesión en la consola"
+        say "  Only one number; Enter = none, you log in on the console" \
+            "  Un solo número; Enter = ninguno, inicias sesión en la consola"
     fi
 
     while true; do
-        ask_numbers 3
-        if [[ ${#CHOICES[@]} -gt 1 ]]; then
-            log_warn "  Choose only one / Elige solo uno"
-            continue
-        fi
+        ask_one_number 3
         case "${CHOICES[0]:-}" in
             1) GREETER=noctalia ;;
             2) GREETER=sddm ;;
@@ -777,10 +906,10 @@ ask_greeter() {
         esac
         # Never disabled from here: stopping it would end the session it started.
         other="$(enabled_login_manager "$(greeter_service)")" || return 0
-        log_warn "  $other is already enabled and only one can run. Enter keeps it; to change it,"
-        log_warn "  run \"sudo rm $SERVICE_DIR/$other\" on a text console first."
-        log_warn "  $other ya está activado y solo puede haber uno. Enter lo conserva; para"
-        log_warn "  cambiarlo, ejecuta antes \"sudo rm $SERVICE_DIR/$other\" en una consola de texto."
+        log_warn "  $other is already enabled and only one can run. Enter keeps it; to change it," \
+            "  $other ya está activado y solo puede haber uno. Enter lo conserva; para"
+        log_warn "  run \"sudo rm $SERVICE_DIR/$other\" on a text console first." \
+            "  cambiarlo, ejecuta antes \"sudo rm $SERVICE_DIR/$other\" en una consola de texto."
     done
 }
 
@@ -794,15 +923,14 @@ ask_desktops() {
         WANTS_KDE=false
 
         echo ""
-        log_step "Window manager / Gestor de ventanas"
+        log_step "Window manager" "Gestor de ventanas"
         echo "  1) Niri"
         echo "  2) Sway"
         echo "  3) Umbriel (UniversalRepository)"
-        log_warn "  KDE Plasma has its own window manager; you choose it in the next question."
-        log_warn "  KDE Plasma ya trae su gestor de ventanas; se elige en la siguiente pregunta."
-        log_warn "  If you only want KDE, press Enter / Si solo quieres KDE, pulsa Enter"
-        echo "  Numbers separated by spaces; Enter = none"
-        echo "  Números separados por espacios; Enter = ninguno"
+        log_warn "  KDE Plasma has its own window manager; you choose it in the next question." \
+            "  KDE Plasma ya trae su gestor de ventanas; se elige en la siguiente pregunta."
+        log_warn "  If you only want KDE, press Enter" "  Si solo quieres KDE, pulsa Enter"
+        say "  Numbers separated by spaces; Enter = none" "  Números separados por espacios; Enter = ninguno"
         ask_numbers 3
         for option in "${CHOICES[@]}"; do
             case "$option" in
@@ -813,15 +941,14 @@ ask_desktops() {
         done
 
         echo ""
-        log_step "Environment / Entorno"
+        log_step "Environment" "Entorno"
         echo "  1) Noctalia (UniversalRepository)"
-        echo "     Bar, launcher and panels for those window managers"
-        echo "     Barra, lanzador y paneles para esos gestores de ventanas"
+        say "     Bar, launcher and panels for those window managers" \
+            "     Barra, lanzador y paneles para esos gestores de ventanas"
         echo "  2) KDE Plasma"
-        echo "     Full desktop with its own window manager, as a separate session"
-        echo "     Escritorio completo con su propio gestor de ventanas, en una sesión aparte"
-        echo "  Numbers separated by spaces; Enter = none"
-        echo "  Números separados por espacios; Enter = ninguno"
+        say "     Full desktop with its own window manager, as a separate session" \
+            "     Escritorio completo con su propio gestor de ventanas, en una sesión aparte"
+        say "  Numbers separated by spaces; Enter = none" "  Números separados por espacios; Enter = ninguno"
         ask_numbers 2
         for option in "${CHOICES[@]}"; do
             case "$option" in
@@ -831,11 +958,12 @@ ask_desktops() {
         done
 
         if ! has_window_manager && $WANTS_NOCTALIA; then
-            log_warn "→ Noctalia needs a window manager; choose again / Noctalia necesita un gestor de ventanas; elige otra vez"
+            log_warn "→ Noctalia needs a window manager; choose again" \
+                "→ Noctalia necesita un gestor de ventanas; elige otra vez"
             continue
         fi
         if ! has_desktop; then
-            log_warn "→ Nothing selected; choose again / No has elegido nada; elige otra vez"
+            log_warn "→ Nothing selected; choose again" "→ No has elegido nada; elige otra vez"
             continue
         fi
 
@@ -846,13 +974,13 @@ ask_desktops() {
             if [[ "$GREETER" == "$greeter" ]] || ! has_desktop; then
                 break
             fi
-            log_warn "→ Choose another greeter / Elige otro greeter"
+            log_warn "→ Choose another greeter" "→ Elige otro greeter"
         done
         if has_desktop; then
             return 0
         fi
-        log_warn "→ Nothing left to install without that repository; choose again"
-        log_warn "→ Sin ese repositorio no queda nada que instalar; elige otra vez"
+        log_warn "→ Nothing left to install without that repository; choose again" \
+            "→ Sin ese repositorio no queda nada que instalar; elige otra vez"
     done
 }
 
@@ -861,7 +989,7 @@ join_names() {
     for name in "$@"; do
         joined+="${joined:+, }$name"
     done
-    echo "${joined:-none / ninguno}"
+    echo "${joined:-$(text "none" "ninguno")}"
 }
 
 confirm_installation() {
@@ -883,68 +1011,72 @@ confirm_installation() {
     local greeter active
     greeter="$(greeter_name)"
     if [[ -z "$greeter" ]] && active="$(enabled_login_manager)"; then
-        greeter="unchanged / sin cambios ($active)"
+        greeter="$(text "unchanged ($active)" "sin cambios ($active)")"
     fi
 
-    local repository="unchanged / sin cambios" network="unchanged / sin cambios"
+    local repository network
+    repository="$(text "unchanged" "sin cambios")"
+    network="$repository"
     if $ADD_REPO; then
-        repository="adds / añade UniversalRepository"
+        repository="$(text "adds UniversalRepository" "añade UniversalRepository")"
     fi
     if $WANTS_NETWORKMANAGER; then
         network="NetworkManager"
         if [[ ${#NETWORK_CONFLICTS[@]} -gt 0 ]]; then
-            network+=" (stops / detiene: ${NETWORK_CONFLICTS[*]})"
+            network+=" $(text "(stops: ${NETWORK_CONFLICTS[*]})" "(detiene: ${NETWORK_CONFLICTS[*]})")"
         fi
     fi
 
     echo ""
-    log_step "Summary / Resumen"
-    printf '  %-40s %s\n' \
-        "GPU:" "${gpu:-not detected, basic Mesa drivers / no detectada, Mesa básico}" \
-        "Window managers / Gestores de ventanas:" "$(join_names "${window_managers[@]}")" \
-        "Environment / Entorno:" "$(join_names "${environment[@]}")" \
-        "Greeter:" "${greeter:-none / ninguno}" \
-        "Repository / Repositorio:" "$repository" \
-        "Network / Red:" "$network"
+    log_step "Summary" "Resumen"
+    printf '  %-22s %s\n' \
+        "GPU:" "${gpu:-$(text "not detected, basic Mesa drivers" "no detectada, drivers básicos de Mesa")}" \
+        "$(text "Window managers:" "Gestores de ventanas:")" "$(join_names "${window_managers[@]}")" \
+        "$(text "Environment:" "Entorno:")" "$(join_names "${environment[@]}")" \
+        "Greeter:" "${greeter:-$(text "none" "ninguno")}" \
+        "$(text "Keyboard:" "Teclado:")" "$KEYBOARD_NAME" \
+        "$(text "Repository:" "Repositorio:")" "$repository" \
+        "$(text "Network:" "Red:")" "$network"
     echo ""
-    if ! ask_yes_no "Start the installation? / ¿Empezar la instalación?"; then
-        log_warn "→ Installation cancelled; none of this was installed / Instalación cancelada; no se ha instalado nada de esto"
+    if ! ask_yes_no "Start the installation?" "¿Empezar la instalación?"; then
+        log_warn "→ Installation cancelled; none of this was installed" \
+            "→ Instalación cancelada; no se ha instalado nada de esto"
         exit 1
     fi
     echo ""
 }
 
 install_desktops() {
-    log_step "[3/8] Installing desktops / Instalando escritorios..."
+    log_step "[3/8] Installing desktops..." "[3/8] Instalando escritorios..."
 
     configure_session_management
     if $WANTS_NIRI; then
-        log_ok "→ Installing Niri"
+        log_ok "→ Installing Niri" "→ Instalando Niri"
         install_packages niri
     fi
 
     if $WANTS_SWAY; then
-        log_ok "→ Installing Sway"
+        log_ok "→ Installing Sway" "→ Instalando Sway"
         install_packages sway swaybg swaylock
     fi
 
     if $WANTS_UMBRIEL; then
-        log_ok "→ Installing Umbriel"
+        log_ok "→ Installing Umbriel" "→ Instalando Umbriel"
         install_packages umbriel
     fi
 
     if $WANTS_NOCTALIA; then
-        log_ok "→ Installing Noctalia"
+        log_ok "→ Installing Noctalia" "→ Instalando Noctalia"
         install_packages noctalia
     fi
 
     if $WANTS_KDE; then
-        log_ok "→ Installing KDE Plasma"
+        log_ok "→ Installing KDE Plasma" "→ Instalando KDE Plasma"
         install_packages kde-plasma
     fi
 
     if [[ -n "$GREETER" ]]; then
-        log_ok "→ Installing $(greeter_name)"
+        log_ok "→ Installing $(greeter_name)" "→ Instalando $(greeter_name)"
     fi
     case "$GREETER" in
         noctalia) install_packages greetd noctalia-greeter ;;
@@ -976,18 +1108,21 @@ configure_session_management() {
     if service_enabled elogind; then elogind_enabled=true; fi
     if service_enabled seatd; then seatd_enabled=true; fi
     if service_enabled turnstiled; then turnstile_enabled=true; fi
-    log_info "→ Session state: elogind installed=$elogind_installed, elogind enabled=$elogind_enabled, seatd enabled=$seatd_enabled, turnstiled enabled=$turnstile_enabled"
+    log_info "→ Session state: elogind installed=$elogind_installed, elogind enabled=$elogind_enabled, seatd enabled=$seatd_enabled, turnstiled enabled=$turnstile_enabled" \
+        "→ Gestión de sesiones: elogind instalado=$elogind_installed, elogind activado=$elogind_enabled, seatd activado=$seatd_enabled, turnstiled activado=$turnstile_enabled"
 
     # turnstile can coexist with elogind, but only one should manage the rundir.
     # SDDM's service starts elogind if it is installed, even when it is not enabled.
     if $turnstile_enabled && { $elogind_enabled || $WANTS_KDE || { $elogind_installed && [[ "$GREETER" == sddm ]]; }; }; then
         if turnstile_rundir_disabled; then
-            log_info "→ turnstile manage_rundir=no confirmed in $TURNSTILE_CONF; configuration preserved"
+            log_info "→ turnstile manage_rundir=no confirmed in $TURNSTILE_CONF; configuration preserved" \
+                "→ turnstile tiene manage_rundir=no en $TURNSTILE_CONF; se conserva la configuración"
         else
-            log_warn "→ elogind + turnstile: cannot confirm manage_rundir=no in $TURNSTILE_CONF; runtime directories may conflict."
-            log_warn "→ Se conserva la configuración y los servicios; revisa manage_rundir=no manualmente antes de iniciar sesión."
+            log_warn "→ elogind + turnstile: cannot confirm manage_rundir=no in $TURNSTILE_CONF; runtime directories may conflict. Configuration and services preserved; review it before logging in." \
+                "→ elogind + turnstile: no se puede confirmar manage_rundir=no en $TURNSTILE_CONF; puede haber un conflicto con los directorios de ejecución. Se conservan la configuración y los servicios; revísalo antes de iniciar sesión."
             if ! $elogind_enabled && $WANTS_KDE; then
-                log_error "→ KDE needs elogind; enabling it alongside turnstile requires manual reconciliation of manage_rundir before rerunning"
+                log_error "→ KDE needs elogind; enabling it alongside turnstile requires manual reconciliation of manage_rundir before rerunning" \
+                    "→ KDE necesita elogind; para activarlo junto a turnstile, pon antes manage_rundir=no a mano y vuelve a ejecutar el script"
                 exit 1
             fi
         fi
@@ -1004,7 +1139,8 @@ configure_session_management() {
         install_packages elogind wireplumber-elogind
         SESSION_SERVICES=(elogind)
         if $seatd_enabled; then
-            log_info "→ Existing seatd preserved; it manages seats separately from turnstile session/runtime management"
+            log_info "→ Existing seatd preserved; it manages seats separately from turnstile session/runtime management" \
+                "→ Se conserva seatd; gestiona los seats aparte de las sesiones de turnstile"
             add_user_group _seatd
         fi
     fi
@@ -1015,11 +1151,13 @@ configure_pipewire() {
     local source
     if ! $DRY_RUN && { [[ ! -f "$EXAMPLES_DIR/wireplumber/10-wireplumber.conf" ]] || [[ ! -f "$EXAMPLES_DIR/pipewire/20-pipewire-pulse.conf" ]]; }; then
         AUDIO_AUTOSTART=false
-        log_warn "→ Required PipeWire examples missing; reconcile package installation before starting audio"
+        log_warn "→ Required PipeWire examples missing; reconcile package installation before starting audio" \
+            "→ Faltan los ejemplos de PipeWire; revisa la instalación del paquete antes de usar el audio"
     fi
     for source in "$PIPEWIRE_SYSTEM_DIR/pipewire.conf" "$config_dir/pipewire/pipewire.conf"; do
         if [[ -e "$source" || -L "$source" ]]; then
-            log_warn "→ Custom PipeWire configuration preserved: $source; reconcile startup overrides manually"
+            log_warn "→ Custom PipeWire configuration preserved: $source; reconcile startup overrides manually" \
+                "→ Se conserva tu configuración de PipeWire: $source; revisa a mano cómo arranca"
         fi
     done
     link_if_absent "$EXAMPLES_DIR/wireplumber/10-wireplumber.conf" "$config_dir/pipewire/pipewire.conf.d/10-wireplumber.conf" "$CURRENT_USER"
@@ -1029,18 +1167,21 @@ configure_pipewire() {
     add_user_group bluetooth
     if xbps-query -p pkgver pulseaudio >/dev/null 2>&1; then
         AUDIO_AUTOSTART=false
-        log_warn "→ PulseAudio installed: stop/remove pulseaudio manually before starting PipeWire; automatic startup skipped"
+        log_warn "→ PulseAudio installed: stop/remove pulseaudio manually before starting PipeWire; automatic startup skipped" \
+            "→ PulseAudio está instalado: detén o desinstala pulseaudio a mano antes de arrancar PipeWire; se omite el arranque automático"
     fi
     for source in pipewire wireplumber pipewire-pulse pulseaudio; do
         if service_enabled "$source"; then
             AUDIO_AUTOSTART=false
-            log_warn "→ Existing global audio service $source; migrate to user-session audio manually; automatic startup skipped"
+            log_warn "→ Existing global audio service $source; migrate to user-session audio manually; automatic startup skipped" \
+                "→ Ya hay un servicio global de audio, $source; pásalo a mano a la sesión de usuario; se omite el arranque automático"
         fi
     done
     if $WANTS_KDE && $AUDIO_AUTOSTART; then
         link_if_absent "$APPLICATIONS_DIR/pipewire.desktop" "$config_dir/autostart/pipewire.desktop" "$CURRENT_USER"
     fi
-    log_info "→ PipeWire runs as the desktop user with WirePlumber and pipewire-pulse; requires a D-Bus session and XDG_RUNTIME_DIR"
+    log_info "→ PipeWire runs as the desktop user with WirePlumber and pipewire-pulse; requires a D-Bus session and XDG_RUNTIME_DIR" \
+        "→ PipeWire funciona con tu usuario, junto a WirePlumber y pipewire-pulse; necesita una sesión D-Bus y XDG_RUNTIME_DIR"
 }
 
 configure_portals() {
@@ -1075,19 +1216,19 @@ EOF_NIRI_PORTALS
 }
 
 install_essentials() {
-    log_step "[4/8] Installing essential utilities / Instalando utilidades esenciales..."
+    log_step "[4/8] Installing essential utilities..." "[4/8] Instalando utilidades esenciales..."
     # A base Void install may have no text fonts, and neither the terminal, the launcher
     # nor Noctalia can draw anything without one.
     install_packages dbus fuzzel kitty dejavu-fonts-ttf pipewire wireplumber alsa-pipewire bluez libspa-bluetooth polkit xdg-desktop-portal xdg-desktop-portal-gtk accountsservice
     configure_pipewire
     configure_portals
-    log_ok "→ Essential utilities installed / utilidades instaladas"
+    log_ok "→ Essential utilities installed" "→ Utilidades esenciales instaladas"
 }
 
 ask_network() {
     echo ""
-    log_step "Network / Red"
-    if ! ask_yes_no "Do you want NetworkManager? / ¿Quieres NetworkManager?"; then
+    log_step "Network" "Red"
+    if ! ask_yes_no "Do you want NetworkManager?" "¿Quieres NetworkManager?"; then
         return 0
     fi
 
@@ -1098,7 +1239,8 @@ ask_network() {
         case "$svc" in
             dhcpcd|dhcpcd-*|dhclient|dhclient-*|udhcpc|udhcpc-*|wpa_supplicant|wpa_supplicant-*|wicd|connman|connmand|iwd)
                 if [[ ! -L "$entry" ]]; then
-                    log_warn "→ Custom network service $entry; migrate manually before enabling NetworkManager"
+                    log_warn "→ Custom network service $entry; migrate manually before enabling NetworkManager" \
+                        "→ Servicio de red personalizado $entry; migra a mano antes de activar NetworkManager"
                     return 0
                 fi
                 NETWORK_CONFLICTS+=("$svc")
@@ -1107,11 +1249,14 @@ ask_network() {
         esac
     done
     if [[ ${#NETWORK_CONFLICTS[@]} -gt 0 ]]; then
-        log_warn "→ Conflicting network services / Servicios de red en conflicto: ${NETWORK_CONFLICTS[*]}"
-        log_warn "Stopping these services can disconnect this machine (including SSH). NetworkManager may need new connection settings."
-        log_warn "Detener estos servicios puede cortar la conexión (incluido SSH). NetworkManager puede necesitar configurar la conexión."
-        if ! ask_yes_no "Stop/disable them and migrate to NetworkManager? / ¿Detenerlos y migrar a NetworkManager?"; then
-            log_warn "→ Network migration declined / migración rechazada; existing networking preserved"
+        log_warn "→ Conflicting network services: ${NETWORK_CONFLICTS[*]}" \
+            "→ Servicios de red en conflicto: ${NETWORK_CONFLICTS[*]}"
+        log_warn "Stopping these services can disconnect this machine (including SSH). NetworkManager may need new connection settings." \
+            "Detener estos servicios puede cortar la conexión (incluido SSH). NetworkManager puede necesitar configurar la conexión."
+        if ! ask_yes_no "Stop/disable them and migrate to NetworkManager?" \
+            "¿Detenerlos y migrar a NetworkManager?"; then
+            log_warn "→ Network migration declined; existing networking preserved" \
+                "→ Migración rechazada; se conserva la red actual"
             return 0
         fi
     fi
@@ -1119,9 +1264,9 @@ ask_network() {
 }
 
 configure_network() {
-    log_step "[5/8] Network configuration / Configurando red..."
+    log_step "[5/8] Configuring the network..." "[5/8] Configurando la red..."
     if ! $WANTS_NETWORKMANAGER; then
-        log_info "→ NetworkManager skipped / omitido"
+        log_info "→ NetworkManager skipped" "→ Se omite NetworkManager"
         return 0
     fi
 
@@ -1129,23 +1274,28 @@ configure_network() {
     install_packages NetworkManager network-manager-applet
     add_user_group network
     if [[ ! -d "$SV_DIR/NetworkManager" ]] || { service_enabled NetworkManager && [[ ! -L "$SERVICE_DIR/NetworkManager" || "$(readlink -f "$SERVICE_DIR/NetworkManager")" != "$(readlink -f "$SV_DIR/NetworkManager")" ]]; }; then
-        log_warn "→ NetworkManager service missing/custom; existing networking preserved"
+        log_warn "→ NetworkManager service missing/custom; existing networking preserved" \
+            "→ El servicio NetworkManager falta o es personalizado; se conserva la red actual"
         return 0
     fi
     if [[ -e "$SV_DIR/NetworkManager/down" || -e "$SV_DIR/dbus/down" ]]; then
-        log_warn "→ NetworkManager/D-Bus has a runit down flag; existing networking preserved, reconcile manually"
+        log_warn "→ NetworkManager/D-Bus has a runit down flag; existing networking preserved, reconcile manually" \
+            "→ NetworkManager o D-Bus tienen un archivo down de runit; se conserva la red actual, revísalo a mano"
         return 0
     fi
     if ! enable_service_if_exists dbus; then
-        log_warn "→ D-Bus unavailable; existing networking preserved"
+        log_warn "→ D-Bus unavailable; existing networking preserved" \
+            "→ D-Bus no está disponible; se conserva la red actual"
         return 0
     fi
     local stopped=() previous
     for svc in "${NETWORK_CONFLICTS[@]}"; do
         if ! run_cmd sv down "$SERVICE_DIR/$svc"; then
-            log_error "→ Failed to stop $svc; preserving links and restarting previously stopped services"
+            log_error "→ Failed to stop $svc; preserving links and restarting previously stopped services" \
+                "→ No se pudo detener $svc; se conservan los enlaces y vuelven a arrancar los servicios detenidos"
             for previous in "${stopped[@]}"; do
-                run_cmd sv up "$SERVICE_DIR/$previous" || log_warn "→ Failed to restart $previous; restore networking manually"
+                run_cmd sv up "$SERVICE_DIR/$previous" || log_warn "→ Failed to restart $previous; restore networking manually" \
+                    "→ No se pudo volver a arrancar $previous; restaura la red a mano"
             done
             return 1
         fi
@@ -1156,21 +1306,24 @@ configure_network() {
     done
     if enable_service_if_exists NetworkManager; then
         NETWORKMANAGER_SELECTED=true
-        log_ok "→ NetworkManager enabled / activado"
+        log_ok "→ NetworkManager enabled" "→ NetworkManager activado"
     else
-        log_error "→ Could not enable NetworkManager; restoring previous network service links"
+        log_error "→ Could not enable NetworkManager; restoring previous network service links" \
+            "→ No se pudo activar NetworkManager; se restauran los enlaces de los servicios de red anteriores"
         for svc in "${NETWORK_CONFLICTS[@]}"; do
             if ! service_enabled "$svc"; then
-                run_cmd ln -s "${NETWORK_CONFLICT_TARGETS[$svc]}" "$SERVICE_DIR/$svc" || log_warn "→ Restore $svc manually"
+                run_cmd ln -s "${NETWORK_CONFLICT_TARGETS[$svc]}" "$SERVICE_DIR/$svc" || log_warn "→ Restore $svc manually" \
+                    "→ Restaura $svc a mano"
             fi
-            run_cmd sv up "$SERVICE_DIR/$svc" || log_warn "→ Failed to restart $svc; restore networking manually"
+            run_cmd sv up "$SERVICE_DIR/$svc" || log_warn "→ Failed to restart $svc; restore networking manually" \
+                "→ No se pudo volver a arrancar $svc; restaura la red a mano"
         done
         return 1
     fi
 }
 
 enable_core_services() {
-    log_step "[7/8] Enabling services / Activando servicios..."
+    log_step "[7/8] Enabling services..." "[7/8] Activando servicios..."
 
     local services=(dbus "${SESSION_SERVICES[@]}" bluetoothd)
 
@@ -1187,13 +1340,14 @@ enable_core_services() {
     done
 
     if [[ ${#ENABLED_SERVICES[@]} -gt 0 ]]; then
-        log_ok "→ Enabled services / Servicios activados: ${ENABLED_SERVICES[*]}"
+        log_ok "→ Enabled services: ${ENABLED_SERVICES[*]}" "→ Servicios activados: ${ENABLED_SERVICES[*]}"
     else
-        log_warn "→ No services enabled"
+        log_warn "→ No services enabled" "→ No se ha activado ningún servicio"
     fi
 
     if [[ ${#SKIPPED_SERVICES[@]} -gt 0 ]]; then
-        log_warn "→ Missing services skipped / Servicios omitidos por falta: ${SKIPPED_SERVICES[*]}"
+        log_warn "→ Missing services skipped: ${SKIPPED_SERVICES[*]}" \
+            "→ Servicios omitidos porque faltan: ${SKIPPED_SERVICES[*]}"
     fi
 }
 
@@ -1256,7 +1410,8 @@ configure_greetd() {
     elif getent passwd greeter >/dev/null 2>&1; then
         GREETER_USER=greeter
     else
-        log_warn "→ No greetd session user found; configure $(greeter_name) manually"
+        log_warn "→ No greetd session user found; configure $(greeter_name) manually" \
+            "→ No existe el usuario de greetd; configura $(greeter_name) a mano"
         return 0
     fi
 
@@ -1267,11 +1422,13 @@ configure_greetd() {
     current="$(greetd_command "$GREETER_USER" || true)"
     current_program="${current%% *}"
     if [[ "${current_program##*/}" == "${program##*/}" ]]; then
-        log_info "→ greetd already starts $(greeter_name); configuration preserved / greetd ya lo arranca; se conserva la configuración"
+        log_info "→ greetd already starts $(greeter_name); configuration preserved" \
+            "→ greetd ya arranca $(greeter_name); se conserva la configuración"
     elif is_stock_greetd_config || [[ ! -e "$GREETD_CONF" && ! -L "$GREETD_CONF" ]]; then
         if [[ -e "$GREETD_CONF" ]]; then
             if [[ -e "$backup" || -L "$backup" ]]; then
-                log_warn "→ Existing greetd backup $backup; preserving $GREETD_CONF for manual review"
+                log_warn "→ Existing greetd backup $backup; preserving $GREETD_CONF for manual review" \
+                    "→ Ya existe la copia $backup; se conserva $GREETD_CONF, revísalo a mano"
                 return 0
             fi
             run_cmd cp -p -- "$GREETD_CONF" "$backup"
@@ -1285,7 +1442,8 @@ configure_greetd() {
             { print }
         ' "$GREETD_CONF")"
     else
-        log_warn "→ Existing greetd configuration preserved; point its default session at $program (user $GREETER_USER) manually"
+        log_warn "→ Existing greetd configuration preserved; point its default session at $program (user $GREETER_USER) manually" \
+            "→ Se conserva la configuración de greetd; pon a mano $program en su sesión por defecto (usuario $GREETER_USER)"
         return 0
     fi
 
@@ -1299,8 +1457,8 @@ configure_greetd() {
     fi
 
     if service_enabled "agetty-tty$vt"; then
-        log_warn "→ greetd shares tty$vt with agetty-tty$vt; set vt = 7 in $GREETD_CONF or disable agetty-tty$vt"
-        log_warn "→ greetd comparte tty$vt con agetty-tty$vt; pon vt = 7 en $GREETD_CONF o desactiva agetty-tty$vt"
+        log_warn "→ greetd shares tty$vt with agetty-tty$vt; set vt = 7 in $GREETD_CONF or disable agetty-tty$vt" \
+            "→ greetd comparte tty$vt con agetty-tty$vt; pon vt = 7 en $GREETD_CONF o desactiva agetty-tty$vt"
     fi
     GREETER_CONFIGURED=true
 }
@@ -1312,7 +1470,8 @@ configure_noctalia_wallpaper() {
     for existing in "$config_dir"/*.toml "$config_dir/settings.json" \
         "$CURRENT_HOME/.local/state/noctalia/settings.toml"; do
         if [[ -e "$existing" || -L "$existing" ]]; then
-            log_info "→ Existing Noctalia profile preserved; choose the bundled wallpaper manually: $wallpaper_path"
+            log_info "→ Existing Noctalia profile preserved; choose the bundled wallpaper manually: $wallpaper_path" \
+                "→ Se conserva tu perfil de Noctalia; si quieres este fondo, elígelo a mano: $wallpaper_path"
             return 0
         fi
     done
@@ -1352,14 +1511,15 @@ install_wallpaper() {
     if [[ -f "$SCRIPT_DIR/void-desktop-setup-default.jpg" ]]; then
         if [[ -e "$wallpaper_path" || -L "$wallpaper_path" ]]; then
             if ! cmp -s "$SCRIPT_DIR/void-desktop-setup-default.jpg" "$wallpaper_path"; then
-                log_warn "→ Preserving existing wallpaper: $wallpaper_path"
+                log_warn "→ Preserving existing wallpaper: $wallpaper_path" \
+                    "→ Se conserva el fondo existente: $wallpaper_path"
             fi
         else
             run_cmd mkdir -p "$BACKGROUND_DIR"
             run_cmd cp "$SCRIPT_DIR/void-desktop-setup-default.jpg" "$wallpaper_path"
         fi
     else
-        log_warn "→ Local wallpaper not found; skipping copy / wallpaper local no encontrado"
+        log_warn "→ Local wallpaper not found; skipping copy" "→ No se encuentra el fondo local; no se copia"
     fi
 
     if [[ -f "$wallpaper_path" ]] || { $DRY_RUN && [[ -f "$SCRIPT_DIR/void-desktop-setup-default.jpg" ]]; }; then
@@ -1369,7 +1529,8 @@ install_wallpaper() {
 
 configure_noctalia_greeter() {
     if ! $DRY_RUN && ! have_cmd noctalia-greeter-session; then
-        log_warn "→ noctalia-greeter-session not found; greetd integration skipped"
+        log_warn "→ noctalia-greeter-session not found; greetd integration skipped" \
+            "→ No se encuentra noctalia-greeter-session; no se configura greetd"
         return 0
     fi
     configure_greetd
@@ -1392,10 +1553,12 @@ configure_noctalia_greeter() {
             run_cmd cp -p -- "$greeter_config" "$backup"
             write_greeter=true
         else
-            log_warn "→ Existing greeter backup found; review wallpaper configuration manually: $greeter_config"
+            log_warn "→ Existing greeter backup found; review wallpaper configuration manually: $greeter_config" \
+                "→ Ya hay una copia de la configuración del greeter; revisa el fondo a mano: $greeter_config"
         fi
     else
-        log_info "→ Existing Noctalia Greeter settings preserved: $greeter_config"
+        log_info "→ Existing Noctalia Greeter settings preserved: $greeter_config" \
+            "→ Se conservan tus ajustes de Noctalia Greeter: $greeter_config"
     fi
     if $write_greeter; then
         local greeter_content
@@ -1447,7 +1610,8 @@ add_session_bus() {
     local packaged="$SYSTEM_WAYLAND_SESSIONS_DIR/$name.desktop"
     local local_entry="$WAYLAND_SESSIONS_DIR/$name.desktop"
     if [[ -e "$local_entry" || -L "$local_entry" ]]; then
-        log_info "→ Existing local ${name^} session preserved: $local_entry"
+        log_info "→ Existing local ${name^} session preserved: $local_entry" \
+            "→ Se conserva la sesión local de ${name^}: $local_entry"
         return 0
     fi
     if $DRY_RUN && [[ ! -e "$packaged" && ! -L "$packaged" ]]; then
@@ -1458,46 +1622,102 @@ add_session_bus() {
     if [[ ! -r "$packaged" ]] ||
        [[ "$(grep -c '^Exec=' "$packaged" || true)" != 1 ]] ||
        ! grep -Eq "^Exec=(/usr/bin/)?$command\$" "$packaged"; then
-        log_warn "→ Custom or missing ${name^} session preserved; ensure a user D-Bus session manually"
+        log_warn "→ Custom or missing ${name^} session preserved; ensure a user D-Bus session manually" \
+            "→ La sesión de ${name^} falta o es personalizada; se conserva, comprueba a mano que arranca con un bus D-Bus de usuario"
         return 0
     fi
     write_file "$local_entry" < <(sed -E "s@^Exec=(/usr/bin/)?$command\$@Exec=dbus-run-session /usr/bin/$command@" "$packaged")
-    log_info "→ ${name^} login session starts with a user D-Bus bus"
+    log_info "→ ${name^} login session starts with a user D-Bus bus" \
+        "→ La sesión de ${name^} arranca con un bus D-Bus de usuario"
 }
 
-# The same layout as the new Niri and Umbriel configurations.
-configure_greeter_keyboard() {
-    local conf="$XORG_CONF_DIR/00-keyboard.conf" existing keymap
-    if [[ "$GREETER" == tuigreet ]]; then
-        # It types with the console keyboard. Changing that one would affect every console.
-        keymap="$(sed -n "s/^[[:space:]]*KEYMAP=[\"']\{0,1\}\([^\"'#[:space:]]*\).*/\1/p" "$RC_CONF" 2>/dev/null | tail -n 1 || true)"
-        if [[ -z "$keymap" || "$keymap" == us ]]; then
-            log_info "→ tuigreet uses the console keyboard, now the US one; for Spanish, set KEYMAP=es in $RC_CONF and reboot"
-            log_info "→ tuigreet usa el teclado de la consola, ahora el estadounidense; para el español, pon KEYMAP=es en $RC_CONF y reinicia"
-        fi
-        return 0
-    fi
+# Whether the console already has the chosen keyboard, in any of its variants.
+console_has_keyboard() {
+    local keymap
+    keymap="$(console_keymap)"
+    [[ "${keymap%%-*}" == "${CONSOLE_KEYMAP%%-*}" ]]
+}
 
-    # SDDM's Xorg and Noctalia Greeter read the same files. Xorg ignores case and underscores in option names.
-    existing="$(grep -Eils '^[[:space:]]*option[[:space:]]+"xkb_?layout"' "${XORG_CONF_DIR%.d}" "$XORG_CONF_DIR"/*.conf | head -n 1 || true)"
-    if [[ -n "$existing" ]]; then
-        log_info "→ Keyboard layout preserved / se conserva el teclado de $existing"
-        return 0
-    fi
-    if [[ ! -e "$conf" && ! -L "$conf" ]]; then
-        log_info "→ Spanish keyboard for the login screen / teclado español en la pantalla de inicio de sesión: $conf"
-    fi
-    write_file "$conf" <<'EOF_KEYBOARD'
+xorg_keyboard_config() {
+    cat <<EOF_KEYBOARD
 Section "InputClass"
     Identifier "keyboard"
     MatchIsKeyboard "on"
-    Option "XkbLayout" "es"
+    Option "XkbLayout" "$1"
 EndSection
 EOF_KEYBOARD
 }
 
+# Whether an earlier run wrote the file $1, with any keyboard.
+is_setup_keyboard_config() {
+    local layout
+    [[ -f "$1" && ! -L "$1" ]] || return 1
+    layout="$(sed -n 's/^    Option "XkbLayout" "\([a-z]*\)"$/\1/p' "$1")"
+    cmp -s "$1" <(xorg_keyboard_config "$layout")
+}
+
+# Whether the login screen takes its keyboard from Xorg's files, also when it was already here.
+# The ones in text mode use the console's.
+login_screen_uses_xorg_keyboard() {
+    local login="$GREETER"
+    if [[ -z "$login" ]]; then
+        login="$(enabled_login_manager || true)"
+    fi
+    case "$login" in
+        noctalia|lightdm|lxdm|sddm|slim|xdm) return 0 ;;
+        greetd) grep -qs noctalia-greeter "$GREETD_CONF" ;;
+        *) return 1 ;;
+    esac
+}
+
+# Xorg ignores case and underscores in option names.
+configure_greeter_keyboard() {
+    local conf="$XORG_CONF_DIR/00-keyboard.conf" file
+    for file in "${XORG_CONF_DIR%.d}" "$XORG_CONF_DIR"/*.conf; do
+        if ! is_setup_keyboard_config "$file" && grep -Eiqs '^[[:space:]]*option[[:space:]]+"xkb_?layout"' "$file"; then
+            log_info "→ The login screen keeps the keyboard set in $file" \
+                "→ La pantalla de inicio de sesión conserva el teclado de $file"
+            return 0
+        fi
+    done
+    if [[ -e "$conf" || -L "$conf" ]] && ! is_setup_keyboard_config "$conf"; then
+        write_file "$conf" < <(xorg_keyboard_config "$KEYBOARD")
+        return 0
+    fi
+    write_file "$conf" replace < <(xorg_keyboard_config "$KEYBOARD")
+    log_info "→ Login screen keyboard: $KEYBOARD_NAME ($conf)" \
+        "→ Teclado de la pantalla de inicio de sesión: $KEYBOARD_NAME ($conf)"
+    if ! console_has_keyboard; then
+        PASSWORD_KEYBOARD_CHANGED=true
+    fi
+}
+
+# Also tuigreet's keyboard, and the one to log in without a greeter.
+configure_console_keyboard() {
+    local keymap
+    if console_has_keyboard; then
+        return 0
+    fi
+    keymap="$(console_keymap)"
+    # A keymap outside the list was set by someone who knows what they need.
+    if [[ ! -s "$RC_CONF" || -L "$RC_CONF" ]] || ! keymap_position "$keymap" >/dev/null; then
+        log_warn "→ The console keeps its keyboard ($keymap). For $KEYBOARD_NAME, set KEYMAP=$CONSOLE_KEYMAP in $RC_CONF and reboot" \
+            "→ La consola conserva su teclado ($keymap). Para $KEYBOARD_NAME, pon KEYMAP=$CONSOLE_KEYMAP en $RC_CONF y reinicia"
+        return 0
+    fi
+    if grep -Eq '^[[:space:]]*#?[[:space:]]*KEYMAP=' "$RC_CONF"; then
+        # Void's installer makes the same change.
+        run_cmd sed -i -E "s/^[[:space:]]*#?[[:space:]]*KEYMAP=.*/KEYMAP=$CONSOLE_KEYMAP/" "$RC_CONF"
+    else
+        run_cmd sed -i "\$a KEYMAP=$CONSOLE_KEYMAP" "$RC_CONF"
+    fi
+    log_info "→ Console keyboard: $KEYBOARD_NAME, from the next boot ($RC_CONF)" \
+        "→ Teclado de la consola: $KEYBOARD_NAME, desde el próximo arranque ($RC_CONF)"
+    PASSWORD_KEYBOARD_CHANGED=true
+}
+
 configure_login() {
-    log_step "[6/8] Configuring login / Configurando el inicio de sesión..."
+    log_step "[6/8] Configuring login..." "[6/8] Configurando el inicio de sesión..."
     if $WANTS_NOCTALIA || [[ "$GREETER" == noctalia ]]; then
         install_wallpaper
     fi
@@ -1511,9 +1731,12 @@ configure_login() {
         tuigreet) configure_greetd ;;
     esac
     if $GREETER_CONFIGURED; then
-        configure_greeter_keyboard
-        log_ok "→ $(greeter_name) configured / configurado"
+        log_ok "→ $(greeter_name) configured" "→ $(greeter_name) configurado"
     fi
+    if login_screen_uses_xorg_keyboard; then
+        configure_greeter_keyboard
+    fi
+    configure_console_keyboard
 
     # Also without a greeter, so that one added later starts these sessions correctly.
     if $WANTS_NIRI; then
@@ -1537,24 +1760,40 @@ explain_noctalia_startup() {
     local file="$1"
     shift
     if $WANTS_NOCTALIA && ! grep -qs noctalia "$file"; then
-        log_warn "→ $file does not mention Noctalia. To start it with the session, set:"
-        log_warn "→ $file no menciona Noctalia. Para arrancarlo con la sesión, pon:"
+        log_warn "→ $file does not mention Noctalia. To start it with the session, set:" \
+            "→ $file no menciona Noctalia. Para arrancarlo con la sesión, pon:"
         printf '    %s\n' "$@"
     fi
 }
 
+# The same for the keyboard: $2 finds the layout in the file $1, and the rest are the lines that set it.
+# Niri and Umbriel reject a repeated section, so their lines say which one they belong to.
+explain_keyboard() {
+    local file="$1" layouts
+    layouts="$(grep -Eis "^[^#/]*$2" "$file" || true)"
+    # Without a layout, they use the US one.
+    if [[ "${layouts:-us}" =~ (^|[^a-z])"$KEYBOARD"([^a-z]|$) ]]; then
+        return 0
+    fi
+    log_warn "→ $file keeps its keyboard. For $KEYBOARD_NAME, set:" \
+        "→ $file conserva su teclado. Para $KEYBOARD_NAME, pon:"
+    printf '    %s\n' "${@:3}"
+}
+
 configure_shell_files() {
-    log_step "[8/8] Creating shell configurations / Creando configuraciones de shell..."
+    log_step "[8/8] Creating user configurations..." "[8/8] Creando las configuraciones de usuario..."
 
     if $WANTS_NIRI && have_cmd niri; then
         local niri_dir="$CURRENT_HOME/.config/niri"
         local niri_cfg="$niri_dir/config.kdl"
         if [[ -e "$niri_cfg" || -L "$niri_cfg" ]]; then
-            log_warn "→ Preserving existing Niri configuration: $niri_cfg; ensure user-session PipeWire startup manually"
+            log_warn "→ Preserving existing Niri configuration: $niri_cfg; ensure user-session PipeWire startup manually" \
+                "→ Se conserva tu configuración de Niri: $niri_cfg; comprueba a mano que arranca PipeWire"
             explain_noctalia_startup "$niri_cfg" 'spawn-at-startup "noctalia" "--daemon"'
+            explain_keyboard "$niri_cfg" 'layout[[:space:]]+"' "layout \"$KEYBOARD\" // input > keyboard > xkb"
         else
             if $WANTS_NOCTALIA && have_cmd noctalia; then
-                write_file "$niri_cfg" <<'EOF_NIRI_QS'
+                write_file "$niri_cfg" <<EOF_NIRI_QS
 // Niri - Minimal default config
 environment {
     XCURSOR_SIZE "24"
@@ -1565,7 +1804,7 @@ spawn-at-startup "noctalia" "--daemon"
 input {
     keyboard {
         xkb {
-            layout "es"
+            layout "$KEYBOARD"
         }
     }
 }
@@ -1577,7 +1816,7 @@ binds {
 }
 EOF_NIRI_QS
             else
-                write_file "$niri_cfg" <<'EOF_NIRI'
+                write_file "$niri_cfg" <<EOF_NIRI
 // Niri - Minimal default config
 environment {
     XCURSOR_SIZE "24"
@@ -1586,7 +1825,7 @@ environment {
 input {
     keyboard {
         xkb {
-            layout "es"
+            layout "$KEYBOARD"
         }
     }
 }
@@ -1597,8 +1836,8 @@ binds {
     Mod+Shift+E { spawn "fuzzel"; }
 }
 EOF_NIRI
-                log_info "→ Niri config created without Noctalia auto-start (not selected or binary unavailable)"
-                log_info "→ Configuración Niri creada sin auto-inicio Noctalia (no elegido o binario no disponible)"
+                log_info "→ Niri config created without Noctalia auto-start (not selected or binary unavailable)" \
+                    "→ Configuración de Niri creada sin arrancar Noctalia (no elegido o binario no disponible)"
             fi
 
             if $AUDIO_AUTOSTART; then
@@ -1610,14 +1849,17 @@ EOF_NIRI
     if $WANTS_SWAY; then
         local sway_cfg="$CURRENT_HOME/.config/sway/config"
         if [[ -e "$sway_cfg" || -L "$sway_cfg" ]]; then
-            log_warn "→ Preserving existing Sway configuration: $sway_cfg; ensure user-session PipeWire and D-Bus environment import manually"
+            log_warn "→ Preserving existing Sway configuration: $sway_cfg; ensure user-session PipeWire and D-Bus environment import manually" \
+                "→ Se conserva tu configuración de Sway: $sway_cfg; comprueba a mano que arranca PipeWire y pasa el entorno a D-Bus"
             explain_noctalia_startup "$sway_cfg" 'exec noctalia' 'bar bar-0 mode invisible'
+            explain_keyboard "$sway_cfg" 'xkb_layout[[:space:]]' "input type:keyboard xkb_layout $KEYBOARD"
         else
-            write_file "$sway_cfg" <<'EOF_SWAY'
+            write_file "$sway_cfg" <<EOF_SWAY
 include /etc/sway/config
+input type:keyboard xkb_layout $KEYBOARD
 # The default config expects foot and wmenu; use the terminal and launcher installed here.
-bindsym --no-warn $mod+Return exec kitty
-bindsym --no-warn $mod+d exec fuzzel
+bindsym --no-warn \$mod+Return exec kitty
+bindsym --no-warn \$mod+d exec fuzzel
 exec dbus-update-activation-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP=sway
 EOF_SWAY
             if $AUDIO_AUTOSTART; then
@@ -1640,8 +1882,10 @@ EOF_SWAY
             umbriel_autostart+="${umbriel_autostart:+, }\"noctalia\""
         fi
         if [[ -e "$umbriel_cfg" || -L "$umbriel_cfg" ]]; then
-            log_warn "→ Preserving existing Umbriel configuration: $umbriel_cfg; ensure user-session PipeWire startup manually"
-            explain_noctalia_startup "$umbriel_cfg" "autostart = [$umbriel_autostart] # in / en [general]"
+            log_warn "→ Preserving existing Umbriel configuration: $umbriel_cfg; ensure user-session PipeWire startup manually" \
+                "→ Se conserva tu configuración de Umbriel: $umbriel_cfg; comprueba a mano que arranca PipeWire"
+            explain_noctalia_startup "$umbriel_cfg" "autostart = [$umbriel_autostart] # [general]"
+            explain_keyboard "$umbriel_cfg" 'layout[[:space:]]*=' "layout = \"$KEYBOARD\" # [input.keyboard]"
         else
             local umbriel_keys=""
             if ! $WANTS_NOCTALIA; then
@@ -1662,11 +1906,24 @@ files = ["/usr/share/umbriel/config.toml"]
 autostart = [$umbriel_autostart]
 
 [input.keyboard]
-layout = "es"
+layout = "$KEYBOARD"
 
 [keybinds]
 "Mod+Shift+E" = { action = "spawn fuzzel", repeat = false }$umbriel_keys
 EOF_UMBRIEL
+        fi
+    fi
+
+    if $WANTS_KDE; then
+        local kde_cfg="$CURRENT_HOME/.config/kxkbrc"
+        if [[ -e "$kde_cfg" || -L "$kde_cfg" ]]; then
+            explain_keyboard "$kde_cfg" 'LayoutList=' '[Layout]' "LayoutList=$KEYBOARD"
+        else
+            write_file "$kde_cfg" <<EOF_KDE
+[Layout]
+LayoutList=$KEYBOARD
+Use=true
+EOF_KDE
         fi
     fi
 }
@@ -1674,60 +1931,63 @@ EOF_UMBRIEL
 print_summary() {
     echo ""
     echo -e "${GREEN}╔════════════════════════════════════════════════════════╗${NC}"
-    echo -e "${GREEN}║          ✅ Setup completed successfully!              ║${NC}"
-    echo -e "${GREEN}║          ✅ Setup completado exitosamente!             ║${NC}"
+    log_ok "║          ✅ Setup completed successfully!              ║" \
+        "║          ✅ ¡Instalación completada!                   ║"
     echo -e "${GREEN}╚════════════════════════════════════════════════════════╝${NC}"
     echo ""
 
-    echo -e "${BLUE}Features included / Características incluidas:${NC}"
-    echo "  ✓ GPU driver step completed / Paso de drivers completado; review warnings / revisar advertencias"
+    log_info "Features included:" "Características incluidas:"
+    say "  ✓ GPU driver step completed; review warnings" "  ✓ Paso de drivers de GPU completado; revisa los avisos"
 
-    local selected=" selected / seleccionado"
+    local selected
+    selected="$(text "selected" "elegido")"
     if $WANTS_NOCTALIA; then
-        selected=" + Noctalia selected / seleccionados"
+        selected="$(text "+ Noctalia selected" "+ Noctalia elegidos")"
     fi
     if $WANTS_NIRI; then
-        echo "  ✓ Niri$selected"
+        echo "  ✓ Niri $selected"
     fi
     if $WANTS_SWAY; then
-        echo "  ✓ Sway$selected"
+        echo "  ✓ Sway $selected"
     fi
     if $WANTS_UMBRIEL; then
-        echo "  ✓ Umbriel$selected"
+        echo "  ✓ Umbriel $selected"
     fi
 
     if $WANTS_KDE; then
-        echo "  ✓ KDE Plasma selected / KDE Plasma seleccionado"
+        say "  ✓ KDE Plasma selected" "  ✓ KDE Plasma elegido"
     fi
 
     if $GREETER_CONFIGURED; then
-        echo "  ✓ $(greeter_name) configured / configurado"
+        say "  ✓ $(greeter_name) configured" "  ✓ $(greeter_name) configurado"
     elif [[ -n "$GREETER" ]]; then
-        echo "  ⚠ $(greeter_name) is installed but not active; review the warnings above"
-        echo "  ⚠ $(greeter_name) está instalado pero no activo; revisa los avisos anteriores"
+        say "  ⚠ $(greeter_name) is installed but not active; review the warnings above" \
+            "  ⚠ $(greeter_name) está instalado pero no activo; revisa los avisos anteriores"
     fi
 
     if [[ -n "$NVIDIA_DRIVER" && "$NVIDIA_DRIVER" != nvidia390 ]]; then
-        echo "  ✓ NVIDIA branch selected / Rama NVIDIA seleccionada: $NVIDIA_DRIVER"
-        echo "  Review preserved module options / Revisa las opciones de módulo conservadas"
+        say "  ✓ NVIDIA branch selected: $NVIDIA_DRIVER" "  ✓ Rama NVIDIA elegida: $NVIDIA_DRIVER"
+        say "  Review preserved module options" "  Revisa las opciones de módulo conservadas"
     fi
 
     if [[ ${#ENABLED_SERVICES[@]} -gt 0 ]]; then
-        echo "  ✓ Services enabled: ${ENABLED_SERVICES[*]}"
+        say "  ✓ Services enabled: ${ENABLED_SERVICES[*]}" "  ✓ Servicios activados: ${ENABLED_SERVICES[*]}"
     fi
 
     if $NETWORKMANAGER_SELECTED; then
-        echo "  ✓ NetworkManager selected; conflicting runit services disabled only with consent"
+        say "  ✓ NetworkManager selected; conflicting runit services disabled only with consent" \
+            "  ✓ NetworkManager elegido; los servicios en conflicto solo se desactivan con tu permiso"
     fi
     if [[ ${#SKIPPED_SERVICES[@]} -gt 0 ]]; then
-        echo "  ⚠ Services skipped (missing): ${SKIPPED_SERVICES[*]}"
+        say "  ⚠ Services skipped (missing): ${SKIPPED_SERVICES[*]}" "  ⚠ Servicios omitidos (faltan): ${SKIPPED_SERVICES[*]}"
     fi
 
     echo ""
-    echo -e "${YELLOW}Next steps / Próximos pasos:${NC}"
-    echo "  1. Reboot: sudo reboot"
+    log_step "Next steps:" "Próximos pasos:"
+    say "  1. Reboot: sudo reboot" "  1. Reinicia: sudo reboot"
 
-    echo "  Audio: wpctl status; pactl info (pulseaudio-utils). Review warnings about preserved configurations."
+    say "  Audio: wpctl status; pactl info (pulseaudio-utils). Review warnings about preserved configurations." \
+        "  Audio: wpctl status; pactl info (pulseaudio-utils). Revisa los avisos sobre configuraciones conservadas."
     local login key=""
     if $GREETER_CONFIGURED; then
         login="$(greeter_name)"
@@ -1736,29 +1996,38 @@ print_summary() {
         login="$(enabled_login_manager || true)"
     fi
     if [[ -n "$login" ]]; then
-        echo "  2. Log in at $login and choose the session$key"
-        echo "     Inicia sesión en $login y elige la sesión$key"
+        say "  2. Log in at $login and choose the session$key" "  2. Inicia sesión en $login y elige la sesión$key"
     else
-        echo "  2. Log in on the console and start a session with:"
-        echo "     Inicia sesión en la consola y arranca una sesión con:"
+        say "  2. Log in on the console and start a session with:" \
+            "  2. Inicia sesión en la consola y arranca una sesión con:"
         if $WANTS_NIRI; then echo "       dbus-run-session niri --session"; fi
         if $WANTS_SWAY; then echo "       dbus-run-session sway"; fi
         if $WANTS_UMBRIEL; then echo "       start-umbriel"; fi
         if $WANTS_KDE; then echo "       dbus-run-session startplasma-wayland"; fi
     fi
+    if $PASSWORD_KEYBOARD_CHANGED; then
+        say "     The keyboard will be: $KEYBOARD_NAME. Symbols in your password may be on other keys." \
+            "     El teclado será: $KEYBOARD_NAME. Los símbolos de tu contraseña pueden estar en otras teclas."
+    fi
 
     echo ""
-    echo -e "${BLUE}Repository / Repositorio: https://github.com/SirOtter0/void-desktop-setup${NC}"
-    echo -e "${BLUE}Documentation / Documentación: https://docs.noctalia.dev/ & https://docs.voidlinux.org/${NC}"
+    log_info "Repository: https://github.com/SirOtter0/void-desktop-setup" \
+        "Repositorio: https://github.com/SirOtter0/void-desktop-setup"
+    log_info "Documentation: https://docs.noctalia.dev/ & https://docs.voidlinux.org/" \
+        "Documentación: https://docs.noctalia.dev/ y https://docs.voidlinux.org/"
     echo ""
 }
 
 main() {
     print_header
     setup_preflight
+    ask_language
+    install_lspci
+    resolve_desktop_user
 
     # Every question comes first; nothing is installed until the summary is confirmed.
-    log_info "Nothing is installed until you confirm / Nada se instala hasta que confirmes"
+    log_info "Nothing is installed until you confirm" "Nada se instala hasta que confirmes"
+    ask_keyboard
     detect_gpu
     ask_desktops
     ask_network

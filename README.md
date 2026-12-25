@@ -6,7 +6,7 @@
 
 ## English
 
-Minimal, interactive post-installation script for Void Linux. Choose the window manager (Niri, Sway, Umbriel), the environment (Noctalia, KDE Plasma) and the greeter (Noctalia Greeter, SDDM, tuigreet) separately: Niri + Noctalia, Umbriel + Noctalia, several at once, or a window manager on its own. The script retains `set -euo pipefail` and supports `--dry-run`.
+Minimal, interactive post-installation script for Void Linux. Choose the window manager (Niri, Sway, Umbriel), the environment (Noctalia, KDE Plasma) and the greeter (Noctalia Greeter, SDDM, tuigreet) separately: Niri + Noctalia, Umbriel + Noctalia, several at once, or a window manager on its own. It asks in English or Spanish and sets the keyboard you choose. The script retains `set -euo pipefail` and supports `--dry-run`.
 
 ### Requirements and installation
 
@@ -33,31 +33,55 @@ For the bundled wallpaper, use the Git clone installation so `void-desktop-setup
 
 ### Questions and summary
 
-Every question comes first, and the window manager, the environment and the greeter are separate choices:
+Every question comes first. After the language and the keyboard, the window manager, the environment and the greeter are separate choices:
 
 | Question | Options |
 | --- | --- |
+| Language (only one number) | `1` English, `2` Spanish. Everything the script shows after it is in that language; XBPS writes in English. The system's own language does not change |
+| [Keyboard](#keyboard) (only one number) | `1` Spanish (Spain), `2` Spanish (Latin America), `3` English (US), `4` English (UK), `5` French, `6` German, `7` Italian, `8` Portuguese (Portugal), `9` Portuguese (Brazil) |
 | Window manager (one or more numbers) | `1` Niri, `2` Sway, `3` Umbriel |
 | Environment (one or more numbers) | `1` Noctalia: bar, launcher and panels for the chosen window managers<br>`2` KDE Plasma: full desktop with its own window manager, as a separate session |
 | [Greeter](#greeter), the login screen (only one number) | `1` Noctalia Greeter, `2` SDDM, `3` tuigreet |
 
-For example, `1 3`, `1` and `1` installs Niri + Noctalia and Umbriel + Noctalia with Noctalia Greeter, where you choose one when logging in. Press Enter to leave a question empty: no window manager for KDE Plasma alone, no environment for a window manager on its own, or no greeter to log in on the console. To install every desktop, answer `1 2 3` and `1 2`. Noctalia needs at least one window manager.
+In the first two, Enter takes the option shown on screen: the system's language, and the keyboard the console already uses.
+
+For example, answering `1 3`, `1` and `1` to the other three installs Niri + Noctalia and Umbriel + Noctalia with Noctalia Greeter, where you choose one when logging in. In these three, press Enter to leave the question empty: no window manager for KDE Plasma alone, no environment for a window manager on its own, or no greeter to log in on the console. To install every desktop, answer `1 2 3` and `1 2`. Noctalia needs at least one window manager.
 
 An invalid answer is asked again. The script then shows what it is going to do and waits:
 
 ```text
-Summary / Resumen
-  GPU:                                     Intel Corporation UHD Graphics 620
-  Window managers / Gestores de ventanas:  Niri, Umbriel
-  Environment / Entorno:                   Noctalia
-  Greeter:                                 Noctalia Greeter
-  Repository / Repositorio:                adds / añade UniversalRepository
-  Network / Red:                           unchanged / sin cambios
+Summary
+  GPU:                   Intel Corporation UHD Graphics 620
+  Window managers:       Niri, Umbriel
+  Environment:           Noctalia
+  Greeter:               Noctalia Greeter
+  Keyboard:              English (US)
+  Repository:            adds UniversalRepository
+  Network:               unchanged
 
-  Start the installation? / ¿Empezar la instalación? (y/N):
+  Start the installation? (y/N):
 ```
 
 In yes/no questions Enter means no, and `y` or `s` (also `yes`, `si`, `sí`) means yes. Cancelling installs nothing and exits with status 1. The only package that can be installed before this point is `pciutils`, when `lspci` is missing, because it is needed to detect the GPU. After you confirm, the only question left is whether to trust the key of the added repository; XBPS asks it before any download.
+
+### Keyboard
+
+One answer sets the keyboard everywhere you type:
+
+| Where | What the script writes |
+| --- | --- |
+| Login screen: Noctalia Greeter or SDDM, or LightDM, LXDM, SLiM or XDM if already enabled | `/etc/X11/xorg.conf.d/00-keyboard.conf`, which any Xorg session reads too |
+| Console and tuigreet | `KEYMAP` in `/etc/rc.conf`, which applies at the next boot |
+| Niri, Sway and Umbriel | The layout in the new configuration |
+| KDE Plasma | A new `~/.config/kxkbrc` |
+
+Enter takes the keyboard the console already uses. If none is set, or it is the US one, the script's language decides: Spanish (Spain) or English (US).
+
+What you already had is kept: existing desktop configurations, a layout set in other Xorg files, and a console keymap that is not one of these keyboards. The script says what it keeps and, except for Xorg, which line sets the keyboard you chose. If your keyboard is not in the list, choose the closest one and then change the layout in those files. To change it later, run the script again: it updates the login screen and the console.
+
+A `[keyboard]` layout in Noctalia Greeter's `greeter.toml` takes precedence over the Xorg file.
+
+With another keyboard, the symbols in your password may be on other keys. That includes the passphrase of an encrypted disk if you use mkinitcpio with its `keymap` hook, which reads `KEYMAP` from `/etc/rc.conf` when it generates the initramfs. dracut, Void's default, does not read that file.
 
 ### Greeter
 
@@ -74,9 +98,7 @@ If a login manager is already enabled, Enter keeps it. The script does not add a
 
 For the stock Niri and Sway sessions, the script creates `/usr/local/share/wayland-sessions/niri.desktop` and `sway.desktop`, which launch the compositor through `dbus-run-session` and so provide a user D-Bus bus. It does so without a greeter too, in case you add one later. The packaged Umbriel (`start-umbriel`) and Plasma sessions already start their own bus, and tuigreet starts one for every session. Existing local entries and customized launch commands are preserved.
 
-With Noctalia Greeter or SDDM, the script also sets the Spanish keyboard, as in the new Niri and Umbriel configurations. It creates `/etc/X11/xorg.conf.d/00-keyboard.conf`, which both greeters and any Xorg session read; for another layout, change `es` in that file. If your Xorg configuration already sets a layout, it is kept and nothing is added. A `[keyboard]` layout in Noctalia Greeter's `greeter.toml` takes precedence.
-
-tuigreet uses the console keyboard, `KEYMAP` in `/etc/rc.conf`. The script does not change it, because it is shared by every console; if it is still the US one, the script tells you how to set Spanish: `KEYMAP=es`, which applies at the next boot.
+Every greeter uses the [keyboard](#keyboard) you choose.
 
 ### Package sources and Noctalia consent
 
@@ -177,9 +199,9 @@ Other global services enabled when present are `dbus`, the chosen session manage
 
 ### Configuration preservation and dry run
 
-Existing files, custom symlinks (including dangling links), wallpapers and service entries are preserved. Identical files and expected symlinks are reused. New user configuration directories/files belong to the desktop user; existing trees are not recursively chowned. Installed packages are skipped. One backed-up migration is greetd's recognized, unmodified `agreety --cmd /bin/sh` default: when you choose Noctalia Greeter or tuigreet, it is backed up once as `config.toml.void-desktop-setup.bak` and its session is changed to that greeter. If a later run chooses the other one, only the command this script wrote is replaced. A configuration that already starts the chosen greeter is kept, along with your own options. The packaged virtual terminal (`vt = 7`) is kept, because Void's agetty services own tty1–tty6; the script warns when greetd shares a terminal with an enabled agetty, as with the `vt = 1` written by earlier versions. Any other custom greetd file, or an existing backup, prevents automatic migration, with a warning and no new greetd service activation.
+Existing files, custom symlinks (including dangling links), wallpapers and service entries are preserved. The keyboard question changes only two files that may already exist: `/etc/rc.conf`, where it sets `KEYMAP`, and `00-keyboard.conf`, if the script wrote it. Identical files and expected symlinks are reused. New user configuration directories/files belong to the desktop user; existing trees are not recursively chowned. Installed packages are skipped. One backed-up migration is greetd's recognized, unmodified `agreety --cmd /bin/sh` default: when you choose Noctalia Greeter or tuigreet, it is backed up once as `config.toml.void-desktop-setup.bak` and its session is changed to that greeter. If a later run chooses the other one, only the command this script wrote is replaced. A configuration that already starts the chosen greeter is kept, along with your own options. The packaged virtual terminal (`vt = 7`) is kept, because Void's agetty services own tty1–tty6; the script warns when greetd shares a terminal with an enabled agetty, as with the `vt = 1` written by earlier versions. Any other custom greetd file, or an existing backup, prevents automatic migration, with a warning and no new greetd service activation.
 
-The minimal new Niri configuration retains keyboard layout `es` and the Kitty/Fuzzel shortcuts. The new Umbriel configuration uses the same layout and adds `Mod+Shift+E` for Fuzzel to the packaged shortcuts, such as `Mod+Return` (Kitty), `Mod` alone (Noctalia launcher), `Mod+Q` (close window) and `Mod+Escape` (quit, after confirming with Enter). Without Noctalia, `Mod` alone opens Fuzzel and the volume keys use `wpctl`; the packaged media and brightness keys need Noctalia. In Niri, Noctalia starts with `noctalia --daemon` when its binary is available. Noctalia Greeter uses the installed `noctalia-greeter-session` wrapper, and both greetd greeters use an existing `_greeter` or `greeter` account. Noctalia Greeter's state directory and new `greeter.toml` are created with that account's ownership. Existing custom greeter settings remain untouched.
+New Niri, Sway and Umbriel configurations use the [keyboard](#keyboard) you choose. Niri's is minimal, with the Kitty/Fuzzel shortcuts. Umbriel's adds `Mod+Shift+E` for Fuzzel to the packaged shortcuts, such as `Mod+Return` (Kitty), `Mod` alone (Noctalia launcher), `Mod+Q` (close window) and `Mod+Escape` (quit, after confirming with Enter). Without Noctalia, `Mod` alone opens Fuzzel and the volume keys use `wpctl`; the packaged media and brightness keys need Noctalia. In Niri, Noctalia starts with `noctalia --daemon` when its binary is available. Noctalia Greeter uses the installed `noctalia-greeter-session` wrapper, and both greetd greeters use an existing `_greeter` or `greeter` account. Noctalia Greeter's state directory and new `greeter.toml` are created with that account's ownership. Existing custom greeter settings remain untouched.
 
 For a fresh Noctalia profile, the bundled JPEG is installed in `/usr/share/backgrounds/` and selected through `~/.config/noctalia/00-void-desktop-setup.toml`. Existing TOML, legacy `settings.json`, or GUI-managed `~/.local/state/noctalia/settings.toml` prevent profile seeding and are preserved. Noctalia Greeter receives the same image, with or without Noctalia, with `fill_mode = "crop"` and a complete Synced palette, required by Greeter 1.2.1. A comment-only packaged greeter file or the script's old minimal wallpaper settings can be upgraded once, with a `greeter.toml.void-desktop-setup.bak` backup; other settings and symlinks are preserved.
 
@@ -197,7 +219,7 @@ bash tests/mock-smoke-tests.sh
 shellcheck void-desktop-setup.sh tests/mock-smoke-tests.sh  # when installed
 ```
 
-The mock harness runs package, group and service commands as mocks, and real file operations only in temporary directories. Apply runs source the actual script and replace platform preflight checks; direct and stdin-fed dry runs exercise its normal entrypoint, including the executable bit and piped installation path. Scenarios cover Intel/AMD, multiple NVIDIA generations, unknown/mixed GPUs, window manager, environment and greeter combinations, invalid answers and cancellation, audio/Bluetooth/Vulkan, session alternatives, network consent/conflicts/failure, Noctalia consent/reuse, repository failures, custom files/links, repeated execution and dry-run snapshots. Input paths have timeouts so missing input cannot hang the suite.
+The mock harness runs package, group and service commands as mocks, and real file operations only in temporary directories. Apply runs source the actual script and replace platform preflight checks; direct and stdin-fed dry runs exercise its normal entrypoint, including the executable bit and piped installation path. Scenarios cover Intel/AMD, multiple NVIDIA generations, unknown/mixed GPUs, window manager, environment and greeter combinations, both languages, every keyboard, invalid answers and cancellation, audio/Bluetooth/Vulkan, session alternatives, network consent/conflicts/failure, Noctalia consent/reuse, repository failures, custom files/links, repeated execution and dry-run snapshots. Input paths have timeouts so missing input cannot hang the suite.
 
 The Niri + Noctalia path was installed in a Void live QEMU VM on 2026-10-04. On 2026-10-10, graphical greeter login, a Niri session with a user D-Bus bus, Noctalia, Kitty, and the bundled wallpaper in both the greeter and desktop were verified with KVM and VirtIO OpenGL. Generated configuration passed `niri validate` and `noctalia config validate`.
 
@@ -205,10 +227,12 @@ Umbriel was checked on 2026-12-25, but not on Void: the generated configuration 
 
 The three greeters were checked on 2026-12-25 in a QEMU VM that is not Void, with the files this script generates, Void's PAM files for greetd, and the real greetd 0.10.3, elogind, tuigreet 0.11.2, SDDM 0.21.0 on Xorg and Noctalia Greeter 1.7.3. All three logged in and started a session with a user D-Bus bus: real Sway from tuigreet, and the Niri and Umbriel launch commands with a stand-in for the compositor. tuigreet and SDDM listed the four sessions once each, powering off from tuigreet was authorized without a password, and the Spanish keyboard file the script creates worked in both graphical greeters, with a password that needs that layout.
 
+The keyboard was also checked on 2026-12-25 outside Void: with the generated files, the real Sway 1.12 and KWin 6.8.4 gave applications the Spanish layout instead of the US one, and the nine keyboards loaded in libxkbcommon 1.13.2 and kbd 2.9.0, the versions Void packages.
+
 Remaining checks include:
 
 - XBPS availability for the target architecture/libc; NVIDIA DKMS against the actual kernel/headers, DRM/KMS and RTX 4060 Ti login. NVIDIA's nonfree packages are architecture/libc limited.
-- Installation of Umbriel, Sway + Noctalia, SDDM and tuigreet, and login from each greeter, on an installed Void system; Niri/Sway/Plasma login, seat permissions, D-Bus activation, runtime directories and portal file dialogs/screensharing.
+- Installation of Umbriel, Sway + Noctalia, SDDM and tuigreet, and login from each greeter, on an installed Void system; the console keyboard after a reboot; Niri/Sway/Plasma login, seat permissions, D-Bus activation, runtime directories and portal file dialogs/screensharing.
 - `wpctl status`; `pactl info` (install `pulseaudio-utils` for `pactl`); ALSA application audio; Bluetooth pairing and headset playback/microphone/profile switching.
 - Network migration, Wi-Fi credentials, reconnect behavior and restart/reboot persistence, using a local console.
 - Third-party Noctalia package layout, greeter user/permissions and session entries after a reboot on an installed Void system.
@@ -222,6 +246,7 @@ Nouveau fallback does not remove existing NVIDIA packages/blacklists or guarante
 - Void Handbook: [NetworkManager](https://docs.voidlinux.org/config/network/networkmanager.html), [portals](https://docs.voidlinux.org/config/graphical-session/portals.html), [KDE](https://docs.voidlinux.org/config/graphical-session/kde.html).
 - Noctalia Greeter: [installation](https://github.com/noctalia-dev/noctalia-greeter/blob/main/docs/user/installation.md) and [packaging](https://github.com/noctalia-dev/noctalia-greeter/blob/main/PACKAGING.md).
 - Greeters: [greetd](https://git.sr.ht/~kennylevinsen/greetd), [tuigreet](https://github.com/tuigreet/tuigreet), [SDDM](https://github.com/sddm/sddm) and [Noctalia Greeter's keyboard settings](https://github.com/noctalia-dev/noctalia-greeter/blob/main/docs/user/input.md).
+- Keyboard: Void Handbook, [rc.conf](https://docs.voidlinux.org/config/rc-files.html); [void-installer](https://github.com/void-linux/void-mklive/blob/master/installer.sh), which sets `KEYMAP` the same way; [KWin](https://github.com/KDE/kwin/blob/v6.8.4/src/xkb.cpp); initramfs keymap in [mkinitcpio](https://github.com/archlinux/mkinitcpio/blob/v41/install/keymap) and [dracut](https://github.com/dracut-ng/dracut-ng/blob/112/modules.d/20i18n/module-setup.sh).
 - Void Handbook: [XBPS repositories](https://docs.voidlinux.org/xbps/repositories/index.html), [configuration precedence / changing mirrors](https://docs.voidlinux.org/xbps/repositories/mirrors/changing.html).
 - Official [Void package templates](https://github.com/void-linux/void-packages/tree/818cc6ea4ef4b9667e430270adc1451874053e11/srcpkgs) checked for current package names/subpackages, services and examples.
 - Niri: [important software / portals](https://niri-wm.github.io/niri/Important-Software.html), [session startup](https://niri-wm.github.io/niri/Getting-Started.html), [portal defaults](https://github.com/niri-wm/niri/blob/main/resources/niri-portals.conf).
@@ -236,7 +261,7 @@ See [LICENSE](LICENSE). Thanks to [Void Linux](https://voidlinux.org/), [Niri](h
 
 ## Español
 
-Script minimalista e interactivo de post-instalación de Void Linux. Eliges por separado el gestor de ventanas (Niri, Sway, Umbriel), el entorno (Noctalia, KDE Plasma) y el greeter (Noctalia Greeter, SDDM, tuigreet): Niri + Noctalia, Umbriel + Noctalia, varios a la vez o un gestor de ventanas solo. Conserva `set -euo pipefail` y permite `--dry-run`.
+Script minimalista e interactivo de post-instalación de Void Linux. Eliges por separado el gestor de ventanas (Niri, Sway, Umbriel), el entorno (Noctalia, KDE Plasma) y el greeter (Noctalia Greeter, SDDM, tuigreet): Niri + Noctalia, Umbriel + Noctalia, varios a la vez o un gestor de ventanas solo. Pregunta en español o en inglés y pone el teclado que elijas. Conserva `set -euo pipefail` y permite `--dry-run`.
 
 ### Requisitos e instalación
 
@@ -260,31 +285,55 @@ Para incluir el fondo, instala mediante Git y mantén `void-desktop-setup-defaul
 
 ### Preguntas y resumen
 
-Todas las preguntas van al principio, y el gestor de ventanas, el entorno y el greeter se eligen por separado:
+Todas las preguntas van al principio. Después del idioma y el teclado, el gestor de ventanas, el entorno y el greeter se eligen por separado:
 
 | Pregunta | Opciones |
 | --- | --- |
+| Idioma (un solo número) | `1` inglés, `2` español. Todo lo que muestra el script a partir de ahí sale en ese idioma; XBPS escribe en inglés. El idioma del sistema no cambia |
+| [Teclado](#teclado) (un solo número) | `1` español (España), `2` español (Latinoamérica), `3` inglés (EE. UU.), `4` inglés (Reino Unido), `5` francés, `6` alemán, `7` italiano, `8` portugués (Portugal), `9` portugués (Brasil) |
 | Gestor de ventanas (uno o varios números) | `1` Niri, `2` Sway, `3` Umbriel |
 | Entorno (uno o varios números) | `1` Noctalia: barra, lanzador y paneles para los gestores de ventanas elegidos<br>`2` KDE Plasma: escritorio completo con su propio gestor de ventanas, en una sesión aparte |
 | [Greeter](#pantalla-de-inicio-de-sesión-greeter), la pantalla de inicio de sesión (un solo número) | `1` Noctalia Greeter, `2` SDDM, `3` tuigreet |
 
-Por ejemplo, `1 3`, `1` y `1` instala Niri + Noctalia y Umbriel + Noctalia con Noctalia Greeter, donde eliges uno al iniciar sesión. Pulsa Enter para dejar una pregunta vacía: sin gestor de ventanas si solo quieres KDE Plasma, sin entorno si solo quieres el gestor de ventanas, o sin greeter si prefieres iniciar sesión en la consola. Para instalar todos los escritorios, responde `1 2 3` y `1 2`. Noctalia necesita al menos un gestor de ventanas.
+En las dos primeras, Enter toma la opción que aparece en pantalla: el idioma del sistema y el teclado que ya usa la consola.
+
+Por ejemplo, responder `1 3`, `1` y `1` a las otras tres instala Niri + Noctalia y Umbriel + Noctalia con Noctalia Greeter, donde eliges uno al iniciar sesión. En estas tres, pulsa Enter para dejar la pregunta vacía: sin gestor de ventanas si solo quieres KDE Plasma, sin entorno si solo quieres el gestor de ventanas, o sin greeter si prefieres iniciar sesión en la consola. Para instalar todos los escritorios, responde `1 2 3` y `1 2`. Noctalia necesita al menos un gestor de ventanas.
 
 Si una respuesta no es válida, se vuelve a preguntar. Después el script muestra lo que va a hacer y espera:
 
 ```text
-Summary / Resumen
-  GPU:                                     Intel Corporation UHD Graphics 620
-  Window managers / Gestores de ventanas:  Niri, Umbriel
-  Environment / Entorno:                   Noctalia
-  Greeter:                                 Noctalia Greeter
-  Repository / Repositorio:                adds / añade UniversalRepository
-  Network / Red:                           unchanged / sin cambios
+Resumen
+  GPU:                   Intel Corporation UHD Graphics 620
+  Gestores de ventanas:  Niri, Umbriel
+  Entorno:               Noctalia
+  Greeter:               Noctalia Greeter
+  Teclado:               Español (España)
+  Repositorio:           añade UniversalRepository
+  Red:                   sin cambios
 
-  Start the installation? / ¿Empezar la instalación? (y/N):
+  ¿Empezar la instalación? (s/N):
 ```
 
-En las preguntas de sí o no, Enter significa no, y `y` o `s` (también `yes`, `si`, `sí`) significa sí. Al cancelar no se instala nada y el script termina con código 1. El único paquete que puede instalarse antes es `pciutils`, si falta `lspci`, porque hace falta para detectar la GPU. Tras confirmar, la única pregunta que queda es si confías en la clave del repositorio añadido; XBPS la hace antes de descargar nada.
+En las preguntas de sí o no, Enter significa no, y `s` o `y` (también `si`, `sí`, `yes`) significa sí. Al cancelar no se instala nada y el script termina con código 1. El único paquete que puede instalarse antes es `pciutils`, si falta `lspci`, porque hace falta para detectar la GPU. Tras confirmar, la única pregunta que queda es si confías en la clave del repositorio añadido; XBPS la hace antes de descargar nada.
+
+### Teclado
+
+Una sola respuesta pone el teclado en todos los sitios donde escribes:
+
+| Dónde | Qué escribe el script |
+| --- | --- |
+| Pantalla de inicio de sesión: Noctalia Greeter o SDDM, o LightDM, LXDM, SLiM o XDM si ya estaban activados | `/etc/X11/xorg.conf.d/00-keyboard.conf`, que también lee cualquier sesión Xorg |
+| Consola y tuigreet | `KEYMAP` en `/etc/rc.conf`, que se aplica en el próximo arranque |
+| Niri, Sway y Umbriel | El teclado en la configuración nueva |
+| KDE Plasma | Un `~/.config/kxkbrc` nuevo |
+
+Enter toma el teclado que ya usa la consola. Si no hay ninguno configurado, o es el estadounidense, decide el idioma del script: español (España) o inglés (EE. UU.).
+
+Se conserva lo que ya tenías: las configuraciones de escritorio existentes, un teclado definido en otros archivos de Xorg y un mapa de consola que no sea uno de estos teclados. El script dice qué conserva y, salvo en Xorg, qué línea pone el teclado que has elegido. Si el tuyo no está en la lista, elige el más parecido y cambia después el código en esos archivos. Para cambiarlo más adelante, vuelve a ejecutar el script: actualiza la pantalla de inicio de sesión y la consola.
+
+Un teclado definido en `[keyboard]`, en el `greeter.toml` de Noctalia Greeter, tiene prioridad sobre el archivo de Xorg.
+
+Con otro teclado, los símbolos de tu contraseña pueden estar en otras teclas. Lo mismo ocurre con la clave de un disco cifrado si usas mkinitcpio con su hook `keymap`, que lee `KEYMAP` de `/etc/rc.conf` al generar el initramfs. dracut, el que Void trae por defecto, no lee ese archivo.
 
 ### Pantalla de inicio de sesión (greeter)
 
@@ -301,9 +350,7 @@ Si ya hay un gestor de login activado, Enter lo conserva. El script no añade un
 
 Para las sesiones originales de Niri y Sway, el script crea `/usr/local/share/wayland-sessions/niri.desktop` y `sway.desktop`, que arrancan el compositor con `dbus-run-session` y proporcionan así un bus D-Bus de usuario. También lo hace sin greeter, por si añades uno más tarde. Las sesiones de los paquetes de Umbriel (`start-umbriel`) y Plasma ya inician su propio bus, y tuigreet inicia uno para cada sesión. Se conservan las entradas locales existentes y las órdenes de inicio personalizadas.
 
-Con Noctalia Greeter o SDDM, el script pone también el teclado español, como en las configuraciones nuevas de Niri y Umbriel. Crea `/etc/X11/xorg.conf.d/00-keyboard.conf`, que leen los dos greeters y cualquier sesión Xorg; para otro teclado, cambia `es` en ese archivo. Si tu configuración de Xorg ya define un teclado, se conserva y no se añade nada. Un teclado definido en `[keyboard]`, en el `greeter.toml` de Noctalia Greeter, tiene prioridad.
-
-tuigreet usa el teclado de la consola, `KEYMAP` en `/etc/rc.conf`. El script no lo cambia, porque es el mismo para todas las consolas; si sigue siendo el estadounidense, te dice cómo poner el español: `KEYMAP=es`, que se aplica al reiniciar.
+Todos los greeters usan el [teclado](#teclado) que elijas.
 
 ### Fuentes y consentimiento para Noctalia
 
@@ -404,9 +451,9 @@ Los demás servicios globales son `dbus`, el gestor de sesiones elegido, `blueto
 
 ### Preservación, idempotencia y simulación
 
-Se conservan archivos, enlaces personalizados (incluidos los rotos), wallpapers y entradas de servicio. Los archivos idénticos y enlaces esperados se reutilizan. Los nuevos archivos/directorios de usuario pertenecen al usuario de escritorio; no se hace `chown` recursivo de árboles existentes. Se omiten paquetes ya instalados. Una migración con copia de respaldo es la configuración predeterminada reconocible de greetd (`agreety --cmd /bin/sh`): al elegir Noctalia Greeter o tuigreet, se guarda una copia única `config.toml.void-desktop-setup.bak` y se cambia su sesión a ese greeter. Si en otra ejecución eliges el otro, solo se sustituye la orden que escribió el script. Una configuración que ya arranca el greeter elegido se conserva, con tus propias opciones. Se mantiene la terminal virtual del paquete (`vt = 7`), porque los servicios agetty de Void ocupan tty1–tty6; se avisa si greetd comparte terminal con un agetty activado, como ocurre con el `vt = 1` que escribían versiones anteriores. Cualquier otra configuración personalizada, o una copia ya existente, impide la migración automática; se avisa y no se activa un servicio greetd nuevo.
+Se conservan archivos, enlaces personalizados (incluidos los rotos), wallpapers y entradas de servicio. La pregunta del teclado solo cambia dos archivos que pueden existir ya: `/etc/rc.conf`, donde pone `KEYMAP`, y `00-keyboard.conf`, si lo escribió el script. Los archivos idénticos y enlaces esperados se reutilizan. Los nuevos archivos/directorios de usuario pertenecen al usuario de escritorio; no se hace `chown` recursivo de árboles existentes. Se omiten paquetes ya instalados. Una migración con copia de respaldo es la configuración predeterminada reconocible de greetd (`agreety --cmd /bin/sh`): al elegir Noctalia Greeter o tuigreet, se guarda una copia única `config.toml.void-desktop-setup.bak` y se cambia su sesión a ese greeter. Si en otra ejecución eliges el otro, solo se sustituye la orden que escribió el script. Una configuración que ya arranca el greeter elegido se conserva, con tus propias opciones. Se mantiene la terminal virtual del paquete (`vt = 7`), porque los servicios agetty de Void ocupan tty1–tty6; se avisa si greetd comparte terminal con un agetty activado, como ocurre con el `vt = 1` que escribían versiones anteriores. Cualquier otra configuración personalizada, o una copia ya existente, impide la migración automática; se avisa y no se activa un servicio greetd nuevo.
 
-La configuración mínima nueva de Niri mantiene teclado `es` y atajos Kitty/Fuzzel. La nueva de Umbriel usa el mismo teclado y añade `Mod+Shift+E` para Fuzzel a los atajos del paquete, como `Mod+Return` (Kitty), `Mod` solo (lanzador de Noctalia), `Mod+Q` (cerrar ventana) y `Mod+Escape` (salir, confirmando con Enter). Sin Noctalia, al pulsar únicamente `Mod` se abre Fuzzel y las teclas de volumen usan `wpctl`; las teclas multimedia y de brillo del paquete necesitan Noctalia. En Niri, Noctalia arranca con `noctalia --daemon` si existe el binario. Noctalia Greeter utiliza `noctalia-greeter-session`, y los dos greeters de greetd usan una cuenta `_greeter` o `greeter` existente. El directorio de estado de Noctalia Greeter y el nuevo `greeter.toml` se crean con esa cuenta como propietaria; las configuraciones personalizadas se conservan.
+Las configuraciones nuevas de Niri, Sway y Umbriel usan el [teclado](#teclado) que elijas. La de Niri es mínima, con los atajos Kitty/Fuzzel. La de Umbriel añade `Mod+Shift+E` para Fuzzel a los atajos del paquete, como `Mod+Return` (Kitty), `Mod` solo (lanzador de Noctalia), `Mod+Q` (cerrar ventana) y `Mod+Escape` (salir, confirmando con Enter). Sin Noctalia, al pulsar únicamente `Mod` se abre Fuzzel y las teclas de volumen usan `wpctl`; las teclas multimedia y de brillo del paquete necesitan Noctalia. En Niri, Noctalia arranca con `noctalia --daemon` si existe el binario. Noctalia Greeter utiliza `noctalia-greeter-session`, y los dos greeters de greetd usan una cuenta `_greeter` o `greeter` existente. El directorio de estado de Noctalia Greeter y el nuevo `greeter.toml` se crean con esa cuenta como propietaria; las configuraciones personalizadas se conservan.
 
 Para un perfil nuevo de Noctalia, se instala el JPEG incluido en `/usr/share/backgrounds/` y se selecciona mediante `~/.config/noctalia/00-void-desktop-setup.toml`. Si ya hay archivos TOML, el antiguo `settings.json` o ajustes de la interfaz en `~/.local/state/noctalia/settings.toml`, se conservan y no se añade esa configuración. Noctalia Greeter recibe la misma imagen, con o sin Noctalia, con `fill_mode = "crop"` y una paleta Synced completa, necesaria en Greeter 1.2.1. Un archivo del paquete con solo comentarios o la configuración mínima del fondo generada por versiones anteriores del script se actualizan una vez, con copia `greeter.toml.void-desktop-setup.bak`; otras configuraciones y enlaces se conservan.
 
@@ -424,7 +471,7 @@ bash tests/mock-smoke-tests.sh
 shellcheck void-desktop-setup.sh tests/mock-smoke-tests.sh  # si está instalado
 ```
 
-El harness simula paquetes, grupos y servicios; las operaciones reales de archivos quedan en directorios temporales. Las ejecuciones de aplicación cargan el script real y sustituyen las comprobaciones de plataforma; los dry runs directos y por entrada estándar prueban la entrada normal, incluido el permiso de ejecución y la instalación canalizada. Se cubren Intel/AMD, generaciones NVIDIA, GPU desconocidas/mezcladas, combinaciones de gestor de ventanas, entorno y greeter, respuestas no válidas y cancelación, audio/Bluetooth/Vulkan, alternativas de sesión, red/conflictos/consentimiento/fallos, Noctalia, fallos del repositorio, configuraciones/enlaces personalizados, segunda ejecución y snapshots de dry run. Las entradas tienen timeout para evitar bloqueos.
+El harness simula paquetes, grupos y servicios; las operaciones reales de archivos quedan en directorios temporales. Las ejecuciones de aplicación cargan el script real y sustituyen las comprobaciones de plataforma; los dry runs directos y por entrada estándar prueban la entrada normal, incluido el permiso de ejecución y la instalación canalizada. Se cubren Intel/AMD, generaciones NVIDIA, GPU desconocidas/mezcladas, combinaciones de gestor de ventanas, entorno y greeter, los dos idiomas, todos los teclados, respuestas no válidas y cancelación, audio/Bluetooth/Vulkan, alternativas de sesión, red/conflictos/consentimiento/fallos, Noctalia, fallos del repositorio, configuraciones/enlaces personalizados, segunda ejecución y snapshots de dry run. Las entradas tienen timeout para evitar bloqueos.
 
 La ruta Niri + Noctalia se instaló en una VM live de Void con QEMU el 2026-10-04. El 2026-10-10 se verificaron el acceso gráfico, la sesión Niri con D-Bus de usuario, Noctalia, Kitty y el fondo incluido tanto en el greeter como en el escritorio, con KVM y VirtIO OpenGL. La configuración generada pasó `niri validate` y `noctalia config validate`.
 
@@ -432,10 +479,12 @@ Umbriel se comprobó el 2026-12-25, pero no en Void: la configuración generada 
 
 Los tres greeters se comprobaron el 2026-12-25 en una VM de QEMU que no es Void, con los archivos que genera este script, los archivos PAM de greetd de Void y los programas reales: greetd 0.10.3, elogind, tuigreet 0.11.2, SDDM 0.21.0 sobre Xorg y Noctalia Greeter 1.7.3. Los tres iniciaron sesión con un bus D-Bus de usuario: Sway real desde tuigreet, y las órdenes de inicio de Niri y Umbriel con un sustituto del compositor. tuigreet y SDDM mostraron las cuatro sesiones una sola vez, el apagado desde tuigreet se autorizó sin contraseña y el archivo de teclado español que crea el script funcionó en los dos greeters gráficos, con una contraseña que necesita ese teclado.
 
+El teclado también se comprobó el 2026-12-25 fuera de Void: con los archivos generados, Sway 1.12 y KWin 6.8.4 reales dieron a las aplicaciones el teclado español en lugar del estadounidense, y los nueve teclados cargaron en libxkbcommon 1.13.2 y kbd 2.9.0, las versiones de Void.
+
 Queda por comprobar:
 
 - Paquetes XBPS para arquitectura/libc objetivo; DKMS NVIDIA con kernel/headers reales, DRM/KMS y login en RTX 4060 Ti. Los paquetes NVIDIA nonfree tienen restricciones de arquitectura/libc.
-- Instalación de Umbriel, Sway + Noctalia, SDDM y tuigreet, y acceso desde cada greeter, en un Void instalado; login Niri/Sway/Plasma, permisos del seat, D-Bus, runtime y diálogos/screencasting de portales.
+- Instalación de Umbriel, Sway + Noctalia, SDDM y tuigreet, y acceso desde cada greeter, en un Void instalado; teclado de la consola tras reiniciar; login Niri/Sway/Plasma, permisos del seat, D-Bus, runtime y diálogos/screencasting de portales.
 - `wpctl status`, `pactl info` (`pactl` requiere `pulseaudio-utils`), aplicaciones ALSA, emparejamiento Bluetooth y reproducción/micrófono/cambio de perfiles de auriculares.
 - Migración de red, credenciales Wi-Fi, reconexión y persistencia tras reiniciar, desde consola local.
 - Paquetes Noctalia de terceros, usuario/permisos del greeter y entradas de sesión tras reiniciar un Void instalado en disco.

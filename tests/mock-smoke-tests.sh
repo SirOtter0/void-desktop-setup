@@ -44,6 +44,9 @@ new_case() {
     # an unapproved key is asked for on stdin, even with -y, and every sync fails
     # until it is accepted.
     UNIVERSAL_REPO=ok
+    LANGUAGE=1 # 1 = English, 2 = Spanish, '' = Enter
+    KEYBOARD=1 # 1 = Spanish (Spain); '' = Enter
+    LOCALE=()  # The system's language, as arguments for env.
     cat > "$CASE_DIR/bin/xbps-install" <<'EOS'
 #!/usr/bin/env bash
 printf 'xbps-install %s\n' "$*" >> "$MOCK_ROOT/actions"
@@ -133,17 +136,20 @@ command() {
 }
 setup_preflight() {
     exec {TTY_FD}<"$TTY_INPUT"
-    resolve_desktop_user
 }
 main
 EOS
 }
 
-# Answers in order: [GPU], window managers, environment, greeter, [repository], NetworkManager,
-# [network migration], start and, once installing, [repository key].
+# Text that only appears in one language. Paths and package names must not match it.
+SPANISH='[áéíóúñ¿¡]|\b(los|las|para|con|sin|una|del|que|ya|elige|pulsa|ninguno|instalando|servicios|gestor)\b'
+ENGLISH='\b(the|and|with|for|not|from|this|your|choose|press|only|none|already|existing|missing|manually|preserv(ed|ing)|install(ed|ing)|enabl(ed|ing)|configured|selected|skipped|unavailable|detected|review|window)\b'
+
+# Language and keyboard come first. Then, in order: [GPU], window managers, environment, greeter,
+# [repository], NetworkManager, [network migration], start and, once installing, [repository key].
 run_case() {
     local input="$1" mode="${2:-apply}" expected="${3:-0}"
-    printf '%s\n' "$input" > "$CASE_DIR/input"
+    printf '%s\n' "$LANGUAGE" "$KEYBOARD" "$input" > "$CASE_DIR/input"
     local args=()
     local entrypoint="$CASE_DIR/runner.sh"
     if [[ "$mode" == dry || "$mode" == direct-dry || "$mode" == pipe-dry ]]; then
@@ -157,7 +163,7 @@ run_case() {
     fi
     local status=0
     # The legacy dry-run hook is intentionally set: it must not execute mutations.
-    env PATH="$CASE_DIR/bin:$PATH" TARGET_SCRIPT="$TARGET_SCRIPT" \
+    env "${LOCALE[@]}" PATH="$CASE_DIR/bin:$PATH" TARGET_SCRIPT="$TARGET_SCRIPT" \
         MOCK_ROOT="$CASE_DIR" MOCK_LSPCI_OUTPUT="$GPU_OUTPUT" MOCK_MISSING_CMDS="$MISSING_CMDS" \
         MOCK_UNAVAILABLE_PACKAGE="$UNAVAILABLE_PACKAGE" MOCK_FAIL_SV="$FAIL_SV" MOCK_FAIL_SV_SVC="$FAIL_SV_SVC" MOCK_FAIL_NM_LINK="$FAIL_NM_LINK" \
         MOCK_UNIVERSAL_REPO="$UNIVERSAL_REPO" \
@@ -178,6 +184,12 @@ run_case() {
         cat "$CASE_DIR/run.log" >&2
         fail "$CASE_DIR: exit $status, expected $expected"
     fi
+    # Only the header and the language question itself may show both languages.
+    sed 's/\x1b\[[0-9;]*m//g' "$CASE_DIR/run.log" | sed '1,/^  > /d' > "$CASE_DIR/after-language"
+    case "$LANGUAGE" in
+        1) assert_not_contains "$CASE_DIR/after-language" "$SPANISH" ;;
+        2) assert_not_contains "$CASE_DIR/after-language" "$ENGLISH" ;;
+    esac
     SCENARIOS=$((SCENARIOS + 1))
 }
 
@@ -286,7 +298,7 @@ assert_contains "$CASE_DIR/etc/intel.sh" 'LIBVA_DRIVER_NAME=iHD'
 new_case gpu_lookalikes
 GPU_OUTPUT=$'01:00.0 Non-Volatile memory controller [0108]: Intel Corporation NVMe Datacenter SSD [3DNAND, Beta Rock Controller] [8086:0a54]\n03:00.0 VGA compatible controller [0300]: Advanced Micro Devices, Inc. [AMD/ATI] Navi 24 [Radeon RX 6400/6500 XT/6500M] [1002:743f]\n05:00.0 Audio device [0403]: Creative Labs CA0132 Sound Core3D [Sound Blaster Recon3D / Z-Series / Sound BlasterX AE-5 Plus] [1102:0012]'
 run_case $'2\n\n\nn\ny'
-assert_contains "$CASE_DIR/run.log" 'GPUs detectadas: 1$'
+assert_contains "$CASE_DIR/run.log" 'GPUs detected: 1$'
 assert_package mesa-vulkan-radeon
 assert_no_package mesa-vulkan-intel
 assert_absent "$CASE_DIR/etc/intel.sh"
@@ -651,15 +663,16 @@ assert_absent "$CASE_DIR/etc/greetd.toml"
 assert_link "$CASE_DIR/services/sddm" "$CASE_DIR/sv/sddm"
 for pkg in noctalia-greeter tuigreet greetd; do assert_no_package "$pkg"; done
 [[ "$(grep -c 'sddm is already enabled' "$CASE_DIR/run.log")" == 2 ]] || fail 'accepted a second login manager'
-assert_contains "$CASE_DIR/run.log" 'Enter = keep sddm / conservar sddm$'
-assert_contains "$CASE_DIR/run.log" 'Greeter: +unchanged / sin cambios \(sddm\)$'
+assert_contains "$CASE_DIR/run.log" 'Enter = keep sddm$'
+assert_contains "$CASE_DIR/run.log" 'Greeter: +unchanged \(sddm\)$'
 assert_contains "$CASE_DIR/run.log" 'Log in at sddm'
+assert_contains "$CASE_DIR/etc/X11/xorg.conf.d/00-keyboard.conf" '^ +Option "XkbLayout" "es"$' # The keyboard is for this login screen too.
 assert_not_contains "$CASE_DIR/run.log" 'Log in at Noctalia Greeter'
 new_case noctalia_existing_repo
 printf '# existing\nrepository=https://universalrepo.pages.dev/void\n' > "$CASE_DIR/etc/other.conf"
 run_case $'1\n1\n1\nn\ny'
 assert_package noctalia
-assert_contains "$CASE_DIR/run.log" 'Repositorio: +unchanged / sin cambios$'
+assert_contains "$CASE_DIR/run.log" 'Repository: +unchanged$'
 assert_absent "$CASE_DIR/etc/universalrepository.conf"
 assert_not_contains "$CASE_DIR/run.log" 'Add this third-party repository'
 new_case noctalia_custom_repo_target
@@ -796,7 +809,7 @@ assert_no_package umbriel
 assert_no_package noctalia
 assert_absent "$CASE_DIR/etc/universalrepository.conf"
 assert_contains "$CASE_DIR/run.log" 'Nothing left to install'
-assert_contains "$CASE_DIR/run.log" 'Gestores de ventanas: +Sway$'
+assert_contains "$CASE_DIR/run.log" 'Window managers: +Sway$'
 
 new_case umbriel_repo_unreachable
 UNIVERSAL_REPO=unreachable
@@ -814,7 +827,7 @@ assert_no_package xdg-desktop-portal-umbriel
 assert_absent "$CASE_DIR/home/.config/umbriel"
 assert_contains "$CASE_DIR/run.log" 'Umbriel skipped'
 assert_not_contains "$CASE_DIR/run.log" 'Umbriel \+ Noctalia selected'
-assert_contains "$CASE_DIR/run.log" 'Gestores de ventanas: +Sway$'
+assert_contains "$CASE_DIR/run.log" 'Window managers: +Sway$'
 
 new_case umbriel_unavailable
 UNAVAILABLE_PACKAGE=umbriel
@@ -839,11 +852,11 @@ for pkg in sway kde-plasma; do assert_no_package "$pkg"; done
 assert_contains "$CASE_DIR/home/.config/niri/config.kdl" '^spawn-at-startup "noctalia" "--daemon"$'
 assert_contains "$CASE_DIR/home/.config/umbriel/config.toml" '^autostart = \["pipewire", "noctalia"\]$'
 assert_contains "$CASE_DIR/run.log" 'GPU: +Intel Corporation UHD Graphics 620$'
-assert_contains "$CASE_DIR/run.log" 'Gestores de ventanas: +Niri, Umbriel$'
-assert_contains "$CASE_DIR/run.log" 'Entorno: +Noctalia$'
+assert_contains "$CASE_DIR/run.log" 'Window managers: +Niri, Umbriel$'
+assert_contains "$CASE_DIR/run.log" 'Environment: +Noctalia$'
 assert_contains "$CASE_DIR/run.log" 'Greeter: +Noctalia Greeter$'
-assert_contains "$CASE_DIR/run.log" 'Repositorio: +adds / añade UniversalRepository$'
-assert_contains "$CASE_DIR/run.log" 'Red: +unchanged / sin cambios$'
+assert_contains "$CASE_DIR/run.log" 'Repository: +adds UniversalRepository$'
+assert_contains "$CASE_DIR/run.log" 'Network: +unchanged$'
 assert_contains "$CASE_DIR/run.log" 'Niri \+ Noctalia selected'
 assert_contains "$CASE_DIR/run.log" 'Umbriel \+ Noctalia selected'
 
@@ -855,8 +868,8 @@ for pkg in noctalia noctalia-greeter greetd; do assert_no_package "$pkg"; done
 assert_not_contains "$CASE_DIR/run.log" 'Add this third-party repository'
 assert_absent "$CASE_DIR/etc/universalrepository.conf"
 assert_not_contains "$CASE_DIR/home/.config/niri/config.kdl" 'noctalia'
-assert_contains "$CASE_DIR/run.log" 'Entorno: +none / ninguno$'
-assert_contains "$CASE_DIR/run.log" 'Greeter: +none / ninguno$'
+assert_contains "$CASE_DIR/run.log" 'Environment: +none$'
+assert_contains "$CASE_DIR/run.log" 'Greeter: +none$'
 assert_contains "$CASE_DIR/run.log" '^ +dbus-run-session niri --session$' # How to start it from the console.
 assert_not_contains "$CASE_DIR/run.log" '^ +(dbus-run-session sway|start-umbriel)'
 assert_contains "$CASE_DIR/sessions/niri.desktop" '^Exec=dbus-run-session /usr/bin/niri --session$' # For a greeter added later.
@@ -929,7 +942,7 @@ assert_contains "$CASE_DIR/run.log" 'No window manager left for Noctalia'
 # The greeter is independent of the other choices and limited to one.
 new_case greeter_only_one
 run_case $'1\n\n1 3\n3\nn\ny'
-assert_contains "$CASE_DIR/run.log" 'Choose only one / Elige solo uno'
+assert_contains "$CASE_DIR/run.log" 'Choose only one'
 for pkg in greetd tuigreet; do assert_package "$pkg"; done
 for pkg in noctalia-greeter sddm; do assert_no_package "$pkg"; done
 assert_link "$CASE_DIR/services/greetd" "$CASE_DIR/sv/greetd"
@@ -947,8 +960,8 @@ assert_contains "$CASE_DIR/etc/greetd.toml" '^user = "_greeter"$'
 assert_contains "$CASE_DIR/etc/greetd.toml" '^vt = 7$'
 assert_contains "$CASE_DIR/run.log" 'Log in at tuigreet .*F3'
 assert_absent "$CASE_DIR/etc/X11"
-assert_absent "$CASE_DIR/etc/rc.conf"
-assert_contains "$CASE_DIR/run.log" 'tuigreet usa el teclado de la consola.*KEYMAP=es en .*/rc.conf y reinicia'
+assert_absent "$CASE_DIR/etc/rc.conf" # Void always has it, so its absence is not this script's to fix.
+assert_contains "$CASE_DIR/run.log" 'console keeps its keyboard \(us\).*KEYMAP=es in .*/rc.conf'
 snapshot > "$CASE_DIR/before"
 run_case $'1 2\n\n3\nn\ny'
 snapshot > "$CASE_DIR/after"
@@ -966,7 +979,7 @@ assert_contains "$CASE_DIR/run.log" 'Greeter: +SDDM$'
 assert_contains "$CASE_DIR/run.log" 'Log in at SDDM'
 assert_contains "$CASE_DIR/etc/X11/xorg.conf.d/00-keyboard.conf" '^ +MatchIsKeyboard "on"$'
 assert_contains "$CASE_DIR/etc/X11/xorg.conf.d/00-keyboard.conf" '^ +Option "XkbLayout" "es"$'
-assert_contains "$CASE_DIR/run.log" 'teclado español.*/00-keyboard.conf'
+assert_contains "$CASE_DIR/run.log" 'Login screen keyboard: Spanish \(Spain\).*/00-keyboard.conf'
 snapshot > "$CASE_DIR/before"
 run_case $'1\n2\n2\nn\ny'
 snapshot > "$CASE_DIR/after"
@@ -981,7 +994,7 @@ for kept in 'xorg.conf.d/30-keyboard.conf Option "XkbLayout" "fr"' 'xorg.conf op
     run_case $'1\n\n2\nn\ny'
     assert_absent "$CASE_DIR/etc/X11/xorg.conf.d/00-keyboard.conf"
     assert_contains "$CASE_DIR/etc/X11/$file" '"fr"$'
-    assert_contains "$CASE_DIR/run.log" "se conserva el teclado .*/$file"
+    assert_contains "$CASE_DIR/run.log" "login screen keeps the keyboard set in .*/$file"
     assert_link "$CASE_DIR/services/sddm" "$CASE_DIR/sv/sddm"
 done
 
@@ -997,20 +1010,134 @@ echo '# mine' > "$CASE_DIR/etc/X11/xorg.conf.d/00-keyboard.conf"
 run_case $'1\n\n2\nn\ny'
 assert_contains "$CASE_DIR/etc/X11/xorg.conf.d/00-keyboard.conf" '^# mine$'
 assert_contains "$CASE_DIR/run.log" 'Preserving existing configuration.*00-keyboard.conf'
-assert_not_contains "$CASE_DIR/run.log" 'teclado español'
+assert_not_contains "$CASE_DIR/run.log" 'Login screen keyboard:'
 
-# The console keyboard is shared by every console, so it is only explained, and only while it is the US one.
-for keymap in 'KEYMAP=es' 'KEYMAP="la-latin1" # mine' '#KEYMAP=es' 'KEYMAP=us'; do
-    new_case "greeter_console_${keymap//[^a-zA-Z0-9]/_}"
-    printf 'HARDWARECLOCK="UTC"\n%s\n' "$keymap" > "$CASE_DIR/etc/rc.conf"
-    cp "$CASE_DIR/etc/rc.conf" "$CASE_DIR/rc.before"
-    run_case $'1\n\n3\nn\ny'
-    cmp "$CASE_DIR/rc.before" "$CASE_DIR/etc/rc.conf" || fail 'rc.conf changed'
-    case "$keymap" in
-        KEYMAP=es|*latin1*) assert_not_contains "$CASE_DIR/run.log" 'teclado de la consola' ;;
-        *) assert_contains "$CASE_DIR/run.log" 'tuigreet usa el teclado de la consola' ;;
-    esac
+# One answer sets the same keyboard for the desktops, the login screen and the console.
+new_case keyboard_everywhere
+KEYBOARD=2
+printf '# Keymap to load, see loadkeys(8).\n#KEYMAP="es"\n\n#FONT="lat9w-16"\n' > "$CASE_DIR/etc/rc.conf"
+chmod 640 "$CASE_DIR/etc/rc.conf"
+run_case $'1 2 3\n2\n2\ny\nn\ny'
+assert_contains "$CASE_DIR/run.log" 'Keyboard: +Spanish \(Latin America\)$'
+assert_contains "$CASE_DIR/home/.config/niri/config.kdl" '^ +layout "latam"$'
+assert_contains "$CASE_DIR/home/.config/sway/config" '^input type:keyboard xkb_layout latam$'
+assert_contains "$CASE_DIR/home/.config/umbriel/config.toml" '^layout = "latam"$'
+assert_contains "$CASE_DIR/home/.config/kxkbrc" '^LayoutList=latam$'
+assert_contains "$CASE_DIR/etc/X11/xorg.conf.d/00-keyboard.conf" '^ +Option "XkbLayout" "latam"$'
+printf '# Keymap to load, see loadkeys(8).\nKEYMAP=la-latin1\n\n#FONT="lat9w-16"\n' | cmp - "$CASE_DIR/etc/rc.conf" || fail 'rc.conf: only KEYMAP should change'
+[[ "$(stat -c %a "$CASE_DIR/etc/rc.conf")" == 640 ]] || fail 'rc.conf lost its permissions'
+assert_contains "$CASE_DIR/run.log" 'Symbols in your password may be on other keys'
+snapshot > "$CASE_DIR/before"
+run_case $'1 2 3\n2\n2\nn\ny'
+snapshot > "$CASE_DIR/after"
+cmp "$CASE_DIR/before" "$CASE_DIR/after" || fail 'the same keyboard changed files again'
+assert_not_contains "$CASE_DIR/run.log" 'keeps its keyboard|Symbols in your password'
+
+# Each option: its XKB layout and its console keymap.
+for expected in 1:es:es 2:latam:la-latin1 3:us:us 4:gb:uk 5:fr:fr 6:de:de 7:it:it 8:pt:pt-latin1 9:br:br-abnt2; do
+    IFS=: read -r number layout keymap <<< "$expected"
+    new_case "keyboard_option_$number"
+    KEYBOARD="$number"
+    if [[ "$keymap" == us ]]; then echo 'KEYMAP="es"'; else echo 'KEYMAP="us"'; fi > "$CASE_DIR/etc/rc.conf"
+    run_case $'2\n\n\nn\ny'
+    assert_contains "$CASE_DIR/home/.config/sway/config" "^input type:keyboard xkb_layout $layout$"
+    [[ "$(cat "$CASE_DIR/etc/rc.conf")" == "KEYMAP=$keymap" ]] || fail "wrong console keymap for option $number"
 done
+
+# Enter keeps the console's keyboard. Without one, or with the default one, the language decides.
+number=0
+while IFS='|' read -r language before layout after; do
+    number=$((number + 1))
+    new_case "keyboard_default_$number"
+    LANGUAGE="$language"
+    KEYBOARD=''
+    printf '%s\n' "$before" > "$CASE_DIR/etc/rc.conf"
+    run_case $'2\n\n\nn\ny'
+    assert_contains "$CASE_DIR/home/.config/sway/config" "^input type:keyboard xkb_layout $layout$"
+    [[ "$(cat "$CASE_DIR/etc/rc.conf")" == "$after" ]] || fail "unexpected console keymap: $(cat "$CASE_DIR/etc/rc.conf")"
+done <<'EOS'
+1|#KEYMAP="es"|us|#KEYMAP="es"
+2|#KEYMAP="es"|es|KEYMAP=es
+2|KEYMAP=us|es|KEYMAP=es
+1|KEYMAP=la-latin1|latam|KEYMAP=la-latin1
+1|KEYMAP="de-latin1-nodeadkeys" # mine|de|KEYMAP="de-latin1-nodeadkeys" # mine
+2|KEYMAP='uk'|gb|KEYMAP='uk'
+2|KEYMAP=dvorak|es|KEYMAP=dvorak
+1|KEYMAP=fr_CH|us|KEYMAP=fr_CH
+EOS
+assert_contains "$CASE_DIR/run.log" 'console keeps its keyboard \(fr_CH\).*KEYMAP=us in .*/rc.conf'
+
+new_case keyboard_asked_again
+KEYBOARD=$'es\n1 2\n5'
+run_case $'2\n\n\nn\ny'
+assert_contains "$CASE_DIR/run.log" '"es" is not an option'
+assert_contains "$CASE_DIR/run.log" 'Choose only one'
+assert_contains "$CASE_DIR/run.log" 'Keyboard: +French$'
+
+# Without a KEYMAP line it is added, even if the last line lacks its newline.
+new_case console_keymap_added
+printf 'HARDWARECLOCK="UTC"' > "$CASE_DIR/etc/rc.conf"
+run_case $'2\n\n\nn\ny'
+printf 'HARDWARECLOCK="UTC"\nKEYMAP=es\n' | cmp - "$CASE_DIR/etc/rc.conf" || fail 'KEYMAP not added correctly'
+
+new_case console_keymap_linked
+echo 'KEYMAP=us' > "$CASE_DIR/etc/my-rc.conf"
+ln -s my-rc.conf "$CASE_DIR/etc/rc.conf"
+run_case $'2\n\n\nn\ny'
+assert_link "$CASE_DIR/etc/rc.conf" my-rc.conf
+assert_contains "$CASE_DIR/etc/my-rc.conf" '^KEYMAP=us$'
+assert_contains "$CASE_DIR/run.log" 'console keeps its keyboard \(us\)'
+
+# Choosing another keyboard later changes the system, but the user's files are only explained.
+new_case keyboard_changed_later
+echo 'KEYMAP=us' > "$CASE_DIR/etc/rc.conf"
+run_case $'1 2 3\n2\n2\ny\nn\ny'
+cp -a "$CASE_DIR/home" "$CASE_DIR/home-before"
+KEYBOARD=6
+run_case $'1 2 3\n2\n2\nn\ny'
+assert_contains "$CASE_DIR/etc/X11/xorg.conf.d/00-keyboard.conf" '^ +Option "XkbLayout" "de"$'
+assert_contains "$CASE_DIR/etc/rc.conf" '^KEYMAP=de$'
+diff -r "$CASE_DIR/home-before" "$CASE_DIR/home" || fail 'changed an existing user configuration'
+for file in niri/config.kdl sway/config umbriel/config.toml kxkbrc; do assert_contains "$CASE_DIR/run.log" "/$file keeps its keyboard. For German, set:"; done
+# Niri and Umbriel reject a repeated section, so the line says which one it belongs to.
+for line in 'layout "de" // input > keyboard > xkb' 'input type:keyboard xkb_layout de' 'layout = "de" # \[input.keyboard\]' 'LayoutList=de'; do assert_contains "$CASE_DIR/run.log" "^    $line$"; done
+
+# Enter keeps the login screen, but it also gets the chosen keyboard. tuigreet uses the console's.
+new_case keyboard_kept_noctalia_greeter
+run_case $'1\n\n1\ny\nn\ny'
+KEYBOARD=6
+run_case $'1\n\n\nn\ny'
+assert_contains "$CASE_DIR/run.log" 'Greeter: +unchanged \(greetd\)$'
+assert_contains "$CASE_DIR/etc/X11/xorg.conf.d/00-keyboard.conf" '^ +Option "XkbLayout" "de"$'
+
+new_case keyboard_kept_tuigreet
+echo 'KEYMAP=us' > "$CASE_DIR/etc/rc.conf"
+run_case $'1\n\n3\nn\ny'
+KEYBOARD=6
+run_case $'1\n\n\nn\ny'
+assert_absent "$CASE_DIR/etc/X11"
+assert_contains "$CASE_DIR/etc/rc.conf" '^KEYMAP=de$'
+
+# An existing configuration without a layout uses the US one.
+new_case keyboard_existing_configuration
+mkdir -p "$CASE_DIR/home/.config"/{niri,sway}
+printf 'layout {\n    gaps 16\n}\n// layout "us,es"\n' > "$CASE_DIR/home/.config/niri/config.kdl"
+printf 'bindsym Mod4+e layout toggle split\ninput * xkb_layout "us,es"\n' > "$CASE_DIR/home/.config/sway/config"
+run_case $'1 2\n\n\nn\ny'
+assert_contains "$CASE_DIR/run.log" '/niri/config.kdl keeps its keyboard'
+assert_not_contains "$CASE_DIR/run.log" '/sway/config keeps its keyboard'
+KEYBOARD=3
+run_case $'1 2\n\n\nn\ny'
+assert_not_contains "$CASE_DIR/run.log" '/(niri/config.kdl|sway/config) keeps its keyboard'
+
+new_case keyboard_dry_run
+echo '#KEYMAP="es"' > "$CASE_DIR/etc/rc.conf"
+snapshot > "$CASE_DIR/before"
+run_case $'2\n2\n2\nn\ny' direct-dry
+snapshot > "$CASE_DIR/after"
+cmp "$CASE_DIR/before" "$CASE_DIR/after" || fail 'dry-run changed the keyboard'
+assert_contains "$CASE_DIR/run.log" '^\[dry-run\] .*KEYMAP=es.*/rc.conf$'
+assert_contains "$CASE_DIR/run.log" '^\[dry-run\] write .*/kxkbrc$'
 
 new_case greeter_sddm_with_turnstile
 printf 'seatd\nturnstile\n' > "$CASE_DIR/packages"
@@ -1037,7 +1164,7 @@ assert_contains "$CASE_DIR/noctalia-greeter/greeter.toml" '^\[appearance.wallpap
 assert_contains "$CASE_DIR/etc/X11/xorg.conf.d/00-keyboard.conf" '^ +Option "XkbLayout" "es"$' # It reads Xorg's files too.
 assert_absent "$CASE_DIR/home/.config/noctalia"
 assert_not_contains "$CASE_DIR/home/.config/niri/config.kdl" 'noctalia'
-assert_contains "$CASE_DIR/run.log" 'Repositorio: +adds / añade UniversalRepository$'
+assert_contains "$CASE_DIR/run.log" 'Repository: +adds UniversalRepository$'
 
 # The login screen does not run as root, so it must be able to read these files whatever root's umask is.
 new_case greeter_readable_files
@@ -1100,7 +1227,7 @@ new_case greeter_sddm_over_greetd
 run_case $'1\n\n3\nn\ny'
 run_case $'1\n\n2\n\nn\ny'
 assert_contains "$CASE_DIR/run.log" 'greetd is already enabled'
-assert_contains "$CASE_DIR/run.log" 'Greeter: +unchanged / sin cambios \(greetd\)$'
+assert_contains "$CASE_DIR/run.log" 'Greeter: +unchanged \(greetd\)$'
 assert_no_package sddm
 assert_absent "$CASE_DIR/services/sddm"
 assert_link "$CASE_DIR/services/greetd" "$CASE_DIR/sv/greetd"
@@ -1411,11 +1538,76 @@ for answer in n ''; do
     snapshot > "$CASE_DIR/after"
     cmp "$CASE_DIR/before" "$CASE_DIR/after" || fail 'changed the system without confirmation'
     [[ ! -s "$CASE_DIR/actions" ]] || fail 'executed a mutating mock without confirmation'
-    assert_contains "$CASE_DIR/run.log" 'Gestores de ventanas: +Niri, Sway, Umbriel$'
-    assert_contains "$CASE_DIR/run.log" 'Entorno: +Noctalia, KDE Plasma$'
-    assert_contains "$CASE_DIR/run.log" 'Red: +NetworkManager.*dhcpcd'
+    assert_contains "$CASE_DIR/run.log" 'Window managers: +Niri, Sway, Umbriel$'
+    assert_contains "$CASE_DIR/run.log" 'Environment: +Noctalia, KDE Plasma$'
+    assert_contains "$CASE_DIR/run.log" 'Network: +NetworkManager.*dhcpcd'
     assert_contains "$CASE_DIR/run.log" 'Installation cancelled'
-    sed 's/\x1b\[[0-9;]*m//g' "$CASE_DIR/run.log" | sed -n '/Gestor de ventanas/,/Entorno: /p' | grep '^  ' | grep -v '(y/N)' > "$CASE_DIR/menus"
+done
+
+# The first question chooses the language of everything that follows; run_case checks that they never mix.
+new_case language_spanish
+LANGUAGE=2
+ln -s "$CASE_DIR/sv/dhcpcd" "$CASE_DIR/services/dhcpcd"
+run_case $'1 2 3\n1 2\n1\ns\nsí\ns\ns'
+for text in 'Usuario detectado: tester' 'Teclado$' 'Teclado: +Español \(España\)$' 'Gestor de ventanas$' 'Entorno$' 'Greeter \(pantalla de inicio de sesión\)$' '¿Añadir este repositorio de terceros\? \(s/N\)' '¿Quieres NetworkManager\? \(s/N\)' '¿Detenerlos y migrar a NetworkManager\? \(s/N\)' 'Resumen$' 'Gestores de ventanas: +Niri, Sway, Umbriel$' 'Entorno: +Noctalia, KDE Plasma$' 'Repositorio: +añade UniversalRepository$' 'Red: +NetworkManager \(detiene: dhcpcd\)$' '¿Empezar la instalación\? \(s/N\)' 'Instalación completada' 'Inicia sesión en Noctalia Greeter y elige la sesión'; do
+    assert_contains "$CASE_DIR/after-language" "$text"
+done
+for pkg in niri sway umbriel noctalia kde-plasma noctalia-greeter NetworkManager; do assert_package "$pkg"; done
+
+# Enter chooses the system's language.
+for locale in LANG=es_MX.UTF-8:2 LANG=en_GB.UTF-8:1 LANG=C:1 LC_ALL=es_AR.UTF-8:2 LC_MESSAGES=es_ES.UTF-8:2; do
+    new_case "language_default_${locale//[^A-Za-z]/_}"
+    LANGUAGE=''
+    LOCALE=(LC_ALL= LC_MESSAGES= LANG=C "${locale%:*}")
+    run_case $'2\n\n\nn\ny'
+    if [[ "${locale#*:}" == 2 ]]; then
+        assert_contains "$CASE_DIR/run.log" 'Enter = Español$'
+        assert_contains "$CASE_DIR/after-language" 'Gestores de ventanas: +Sway$'
+        assert_not_contains "$CASE_DIR/after-language" "$ENGLISH"
+    else
+        assert_contains "$CASE_DIR/run.log" 'Enter = English$'
+        assert_contains "$CASE_DIR/after-language" 'Window managers: +Sway$'
+        assert_not_contains "$CASE_DIR/after-language" "$SPANISH"
+    fi
+done
+
+new_case language_asked_again
+LANGUAGE=$'3\n1 2\n2'
+run_case $'2\n\n\nn\ny'
+assert_contains "$CASE_DIR/run.log" '"3" is not an option, try again'
+assert_contains "$CASE_DIR/run.log" '"3" no es una opción, prueba otra vez'
+assert_contains "$CASE_DIR/run.log" 'Elige solo uno'
+assert_contains "$CASE_DIR/run.log" 'Gestores de ventanas: +Sway$'
+
+# Before the language is known, errors come in both.
+new_case errors_before_language
+printf 'ID=debian\n' > "$CASE_DIR/os-release"
+if check_os; then fail 'accepted a system other than Void Linux'; fi
+assert_contains "$CASE_DIR/run.log" 'supports Void Linux only'
+assert_contains "$CASE_DIR/run.log" 'solo soporta Void Linux'
+SCENARIOS=$((SCENARIOS + 1))
+
+# The user only sees one language, so a message without the other would go unnoticed.
+new_case messages_in_both_languages
+string='"([^"\\]|\\.)*"'
+sed -E ':join; /\\$/ { N; s/\\\n[[:space:]]*//; b join }' "$TARGET_SCRIPT" |
+    grep -v 'text "$@"' | # The helpers themselves.
+    sed -E "s/\\\$(\{[^}]*\}|[A-Za-z_]+)//g" | # Variable names are in English.
+    grep -oE "(^|[^a-z_])(log_(step|info|ok|warn|error)|say|ask_yes_no|text) [\"'\$].*" > "$CASE_DIR/messages"
+[[ "$(wc -l < "$CASE_DIR/messages")" -gt 100 ]] || fail 'could not list the messages'
+if grep -vE "^.?[a-z_]+ $string $string" "$CASE_DIR/messages" >&2; then fail 'messages in only one language'; fi
+sed -E "s/^.?[a-z_]+ ($string) .*/\1/" "$CASE_DIR/messages" > "$CASE_DIR/english"
+sed -E "s/^.?[a-z_]+ $string ($string).*/\2/" "$CASE_DIR/messages" > "$CASE_DIR/spanish"
+assert_not_contains "$CASE_DIR/english" "$SPANISH"
+assert_not_contains "$CASE_DIR/spanish" "$ENGLISH"
+SCENARIOS=$((SCENARIOS + 1))
+
+# Everything the user answers fits in 80 columns; the names of the GPUs may not.
+for language in 1 2; do
+    new_case "menus_fit_$language"
+    LANGUAGE="$language"
+    run_case $'1 2 3\n1 2\n1\ny\ny\nn' apply 1
+    sed 's/\x1b\[[0-9;]*m//g' "$CASE_DIR/run.log" | sed -n '/Idioma/,/^  \(Environment\|Entorno\): /p' | grep '^  ' | grep -vE '^  (GPU: |  → )' > "$CASE_DIR/menus"
     assert_contains "$CASE_DIR/menus" 'tuigreet'
     assert_not_contains "$CASE_DIR/menus" '^.{81}'
 done
@@ -1423,11 +1615,9 @@ done
 # KDE Plasma is not in the first list, so that question must say where it is before the answer.
 new_case kde_explained_with_window_managers
 run_case $'\n2\n\nn\ny'
-sed 's/\x1b\[[0-9;]*m//g' "$CASE_DIR/run.log" | sed -n '/Gestor de ventanas/,/^  >/p' > "$CASE_DIR/question"
+sed -n '/^Window manager$/,/^  >/p' "$CASE_DIR/after-language" > "$CASE_DIR/question"
 assert_contains "$CASE_DIR/question" 'KDE Plasma has its own window manager.*next question'
-assert_contains "$CASE_DIR/question" 'KDE Plasma ya trae su gestor de ventanas.*siguiente pregunta'
-assert_contains "$CASE_DIR/question" 'If you only want KDE, press Enter / Si solo quieres KDE, pulsa Enter'
-assert_not_contains "$CASE_DIR/question" '^.{81}'
+assert_contains "$CASE_DIR/question" 'If you only want KDE, press Enter'
 assert_package kde-plasma
 assert_absent "$CASE_DIR/services/sddm" # kde-plasma installs it, but nobody chose it.
 assert_contains "$CASE_DIR/run.log" '^ +dbus-run-session startplasma-wayland$'
