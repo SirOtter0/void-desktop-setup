@@ -707,8 +707,11 @@ ask_desktops() {
         echo "  1) Niri"
         echo "  2) Sway"
         echo "  3) Umbriel (UniversalRepository)"
-        echo "  Numbers separated by spaces; Enter = none, if you only want KDE Plasma"
-        echo "  Números separados por espacios; Enter = ninguno, si solo quieres KDE Plasma"
+        log_warn "  KDE Plasma has its own window manager; you choose it in the next question."
+        log_warn "  KDE Plasma ya trae su gestor de ventanas; se elige en la siguiente pregunta."
+        log_warn "  If you only want KDE, press Enter / Si solo quieres KDE, pulsa Enter"
+        echo "  Numbers separated by spaces; Enter = none"
+        echo "  Números separados por espacios; Enter = ninguno"
         ask_numbers 3
         for option in "${CHOICES[@]}"; do
             case "$option" in

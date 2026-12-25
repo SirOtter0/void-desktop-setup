@@ -1198,6 +1198,16 @@ for answer in n ''; do
     assert_not_contains "$CASE_DIR/menus" '^.{81}'
 done
 
+# KDE Plasma is not in the first list, so that question must say where it is before the answer.
+new_case kde_explained_with_window_managers
+run_case $'\n2\nn\ny'
+sed 's/\x1b\[[0-9;]*m//g' "$CASE_DIR/run.log" | sed -n '/Gestor de ventanas/,/^  >/p' > "$CASE_DIR/question"
+assert_contains "$CASE_DIR/question" 'KDE Plasma has its own window manager.*next question'
+assert_contains "$CASE_DIR/question" 'KDE Plasma ya trae su gestor de ventanas.*siguiente pregunta'
+assert_contains "$CASE_DIR/question" 'If you only want KDE, press Enter / Si solo quieres KDE, pulsa Enter'
+assert_not_contains "$CASE_DIR/question" '^.{81}'
+assert_package kde-plasma
+
 new_case invalid_answers_asked_again
 run_case $'1 9\nniri\n1\n3\n\nmaybe\nno\nx\nsí'
 for answer in 9 niri 3; do assert_contains "$CASE_DIR/run.log" "\"$answer\" is not an option"; done
