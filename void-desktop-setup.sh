@@ -59,6 +59,7 @@ WANTS_NIRI=false
 WANTS_NOCTALIA=false
 WANTS_SWAY=false
 WANTS_KDE=false
+WANTS_UMBRIEL=false
 NETWORKMANAGER_SELECTED=false
 NOCTALIA_READY=false
 GREETER_CONFIGURED=false
@@ -330,13 +331,13 @@ configure_noctalia_repo() {
         packages_available noctalia noctalia-greeter
         return $?
     fi
-    log_warn "Noctalia uses UniversalRepository (https://universalrepo.pages.dev/void): a third-party repository NOT maintained by Void Linux."
-    log_warn "Noctalia usa UniversalRepository (https://universalrepo.pages.dev/void): repositorio de terceros NO mantenido oficialmente por Void Linux."
+    log_warn "Noctalia and Umbriel use UniversalRepository (https://universalrepo.pages.dev/void): a third-party repository NOT maintained by Void Linux."
+    log_warn "Noctalia y Umbriel usan UniversalRepository (https://universalrepo.pages.dev/void): repositorio de terceros NO mantenido oficialmente por Void Linux."
     echo "  Add this third-party repository? / ¿Añadir este repositorio de terceros? (y/N):"
     local accept_repo
     read_line_from_tty accept_repo
     if [[ "$accept_repo" != "y" && "$accept_repo" != "Y" ]]; then
-        log_warn "→ Noctalia skipped / omitido; Niri will use official Void packages"
+        log_warn "→ Noctalia skipped / omitido; only official Void packages will be used / solo se usarán paquetes oficiales de Void"
         return 1
     fi
     if [[ -e "$NOCTALIA_REPO_CONF" || -L "$NOCTALIA_REPO_CONF" ]]; then
@@ -555,7 +556,7 @@ EOF_NVIDIA
         log_info "  Note: module options only; kernel cmdline is not modified. Existing options are preserved."
     fi
     if [[ "$branch" == nvidia390 || "$branch" == nvidia470 ]]; then
-        log_warn "→ Legacy $branch lacks GBM for Niri/Sway; use Nouveau or a compatible X11 session."
+        log_warn "→ Legacy $branch lacks GBM for Niri/Sway/Umbriel; use Nouveau or a compatible X11 session."
     fi
 }
 
@@ -620,7 +621,8 @@ select_shells() {
     echo "  1) Niri + Noctalia (requires UniversalRepository)"
     echo "  2) Sway"
     echo "  3) KDE Plasma (Wayland)"
-    echo "  4) Multiple / Múltiples (install all)"
+    echo "  4) Umbriel + Noctalia (requires UniversalRepository)"
+    echo "  5) Multiple / Múltiples (install all)"
     echo ""
     echo -e "${YELLOW}Enter numbers separated by space (e.g. 1 3 4):${NC}"
     echo -e "${YELLOW}Introduce números separados por espacio (ej. 1 3 4):${NC}"
@@ -646,10 +648,16 @@ select_shells() {
                 valid=true
                 ;;
             4)
+                WANTS_UMBRIEL=true
+                WANTS_NOCTALIA=true
+                valid=true
+                ;;
+            5)
                 WANTS_NIRI=true
                 WANTS_NOCTALIA=true
                 WANTS_SWAY=true
                 WANTS_KDE=true
+                WANTS_UMBRIEL=true
                 valid=true
                 ;;
             *)
@@ -669,6 +677,8 @@ select_shells() {
     configure_session_management
     if $WANTS_NIRI; then
         install_packages niri
+    fi
+    if $WANTS_NOCTALIA; then
         if configure_noctalia_repo; then
             # A base Void install may have no text fonts. Pango needs a usable
             # family for the shell and greeter to render their first frame.
@@ -689,10 +699,25 @@ select_shells() {
         install_packages kde-plasma
     fi
 
+    if $WANTS_UMBRIEL; then
+        if $NOCTALIA_READY && packages_available umbriel xdg-desktop-portal-umbriel; then
+            log_ok "→ Installing Umbriel"
+            install_packages umbriel
+        else
+            WANTS_UMBRIEL=false
+            log_warn "→ Umbriel skipped: it is only available from UniversalRepository / omitido: solo está en UniversalRepository"
+            if ! $WANTS_NIRI && ! $WANTS_SWAY && ! $WANTS_KDE; then
+                log_error "Error: Umbriel was the only desktop selected; nothing left to install"
+                log_error "Error: Umbriel era el único escritorio seleccionado; no queda nada que instalar"
+                exit 1
+            fi
+        fi
+    fi
+
     echo ""
     if $WANTS_NOCTALIA; then
-        log_info "ℹ️  Noctalia Greeter is configured only when Niri+Noctalia is selected."
-        log_info "ℹ️  Noctalia Greeter se configura solo cuando se selecciona Niri+Noctalia."
+        log_info "ℹ️  Noctalia Greeter is configured only when Niri+Noctalia or Umbriel+Noctalia is selected."
+        log_info "ℹ️  Noctalia Greeter se configura solo cuando se selecciona Niri+Noctalia o Umbriel+Noctalia."
     else
         log_info "ℹ️  Noctalia Greeter is skipped for this selection."
         log_info "ℹ️  Noctalia Greeter se omite para esta selección."
@@ -812,6 +837,10 @@ org.freedesktop.impl.portal.Notification=gtk;
 org.freedesktop.impl.portal.FileChooser=gtk;
 org.freedesktop.impl.portal.Secret=gnome-keyring;
 EOF_NIRI_PORTALS
+    fi
+    if $WANTS_UMBRIEL; then
+        # The package ships its own umbriel-portals.conf.
+        install_packages xdg-desktop-portal-umbriel
     fi
 }
 
@@ -1168,7 +1197,8 @@ EOF_GREETER
     log_ok "→ Noctalia Greeter greetd session configured / sesión greetd configurada"
 }
 
-# A user bus is not created by elogind or greetd's system service.
+# A user bus is not created by elogind or greetd's system service. Umbriel and
+# Plasma start their own.
 add_session_bus() {
     local name="$1" command="$2"
     local packaged="$SYSTEM_WAYLAND_SESSIONS_DIR/$name.desktop"
@@ -1289,6 +1319,33 @@ EOF_SWAY
             fi
         fi
     fi
+
+    if $WANTS_UMBRIEL; then
+        local umbriel_cfg="$CURRENT_HOME/.config/umbriel/config.toml"
+        if [[ -e "$umbriel_cfg" || -L "$umbriel_cfg" ]]; then
+            log_warn "→ Preserving existing Umbriel configuration: $umbriel_cfg; ensure Noctalia and user-session PipeWire startup manually"
+        else
+            local umbriel_autostart='"noctalia"'
+            if $AUDIO_AUTOSTART; then
+                umbriel_autostart='"pipewire", "noctalia"'
+            fi
+            write_file "$umbriel_cfg" <<EOF_UMBRIEL
+# Umbriel - Minimal default config
+# The packaged settings are applied first; anything set here takes precedence.
+[include]
+files = ["/usr/share/umbriel/config.toml"]
+
+[general]
+autostart = [$umbriel_autostart]
+
+[input.keyboard]
+layout = "es"
+
+[keybinds]
+"Mod+Shift+E" = { action = "spawn fuzzel", repeat = false }
+EOF_UMBRIEL
+        fi
+    fi
 }
 
 print_summary() {
@@ -1302,11 +1359,13 @@ print_summary() {
     echo -e "${BLUE}Features included / Características incluidas:${NC}"
     echo "  ✓ GPU driver step completed / Paso de drivers completado; review warnings / revisar advertencias"
 
-    if $WANTS_NIRI && ! $WANTS_NOCTALIA; then
+    if $WANTS_NIRI && $WANTS_NOCTALIA; then
+        echo "  ✓ Niri + Noctalia selected / Niri + Noctalia seleccionados"
+    elif $WANTS_NIRI; then
         echo "  ✓ Niri selected (official repository); Noctalia skipped"
     fi
-    if $WANTS_NOCTALIA; then
-        echo "  ✓ Niri + Noctalia selected / Niri + Noctalia seleccionados"
+    if $WANTS_UMBRIEL; then
+        echo "  ✓ Umbriel + Noctalia selected / Umbriel + Noctalia seleccionados"
     fi
 
     if $WANTS_SWAY; then
@@ -1345,7 +1404,7 @@ print_summary() {
     echo "  1. Reboot: sudo reboot"
 
     echo "  Audio: wpctl status; pactl info (pulseaudio-utils). Review warnings about preserved configurations."
-    echo "  TTY sessions: dbus-run-session niri --session; dbus-run-session sway (XDG_RUNTIME_DIR required)."
+    echo "  TTY sessions: dbus-run-session niri --session; dbus-run-session sway; start-umbriel (XDG_RUNTIME_DIR required)."
     if $GREETER_CONFIGURED; then
         echo "  2. Login at Noctalia Greeter / Inicia sesión en Noctalia Greeter"
         echo "  3. Validate session entries manually / Valida sesiones manualmente"

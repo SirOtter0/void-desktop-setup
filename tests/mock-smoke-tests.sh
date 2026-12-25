@@ -66,7 +66,7 @@ pkg="${!#}"
 if [[ "$1" == -R ]]; then
     [[ "$pkg" != "${MOCK_UNAVAILABLE_PACKAGE:-}" ]] || exit 2
     case "$pkg" in
-        noctalia|noctalia-greeter)
+        noctalia|noctalia-greeter|umbriel|xdg-desktop-portal-umbriel)
             [[ "$MOCK_UNIVERSAL_REPO" != unreachable ]] && grep -qs '^repository=.*universalrepo' "$MOCK_ROOT"/{etc,system-repos}/*.conf || exit 2
             ;;
     esac
@@ -289,8 +289,8 @@ assert_absent "$CASE_DIR/etc/intel.sh"
 
 new_case amd_all
 GPU_OUTPUT='01:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] Navi 24 [Radeon RX 6400]'
-run_case $'4 1 2\ny\nn'
-for pkg in mesa-dri vulkan-loader mesa-vulkan-radeon mesa-vaapi linux-firmware-amd kde-plasma niri sway noctalia xdg-desktop-portal-gnome xdg-desktop-portal-wlr xdg-desktop-portal-kde xdg-desktop-portal-gtk; do assert_package "$pkg"; done
+run_case $'5 1 2\ny\nn'
+for pkg in mesa-dri vulkan-loader mesa-vulkan-radeon mesa-vaapi linux-firmware-amd kde-plasma niri sway umbriel noctalia xdg-desktop-portal-umbriel xdg-desktop-portal-gnome xdg-desktop-portal-wlr xdg-desktop-portal-kde xdg-desktop-portal-gtk; do assert_package "$pkg"; done
 [[ "$(grep -cx niri "$CASE_DIR/packages")" == 1 ]] || fail 'duplicate niri'
 assert_contains "$CASE_DIR/home/.config/niri/config.kdl" '^spawn-at-startup "pipewire"$'
 assert_contains "$CASE_DIR/home/.config/niri/config.kdl" '^spawn-at-startup "noctalia" "--daemon"$'
@@ -302,7 +302,7 @@ assert_link "$CASE_DIR/home/.config/autostart/pipewire.desktop" "$CASE_DIR/appli
 assert_contains "$CASE_DIR/etc/universalrepository.conf" '^repository=https://universalrepo.pages.dev/void$'
 assert_audio
 snapshot > "$CASE_DIR/before"
-run_case $'4\nn' # Existing repo must not prompt for approval again.
+run_case $'5\nn' # Existing repo must not prompt for approval again.
 snapshot > "$CASE_DIR/after"
 cmp "$CASE_DIR/before" "$CASE_DIR/after" || fail 'all-desktop repeat changed files'
 
@@ -757,10 +757,65 @@ run_case $'1\ny\nn'
 assert_package noctalia
 assert_contains "$CASE_DIR/etc/universalrepository.conf" '^repository=https://universalrepo.pages.dev/void$'
 
+new_case umbriel_accept
+run_case $'4\ny\nn'
+for pkg in umbriel xdg-desktop-portal-umbriel noctalia noctalia-greeter greetd dejavu-fonts-ttf kitty fuzzel; do assert_package "$pkg"; done
+for pkg in niri sway kde-plasma xdg-desktop-portal-gnome xdg-desktop-portal-wlr xdg-desktop-portal-kde; do assert_no_package "$pkg"; done
+assert_contains "$CASE_DIR/home/.config/umbriel/config.toml" '^files = \["/usr/share/umbriel/config.toml"\]$'
+assert_contains "$CASE_DIR/home/.config/umbriel/config.toml" '^autostart = \["pipewire", "noctalia"\]$'
+assert_contains "$CASE_DIR/home/.config/umbriel/config.toml" '^layout = "es"$'
+assert_contains "$CASE_DIR/home/.config/umbriel/config.toml" '^"Mod\+Shift\+E" = .*"spawn fuzzel"'
+assert_contains "$CASE_DIR/actions" 'chown tester .*/umbriel/config.toml$'
+assert_absent "$CASE_DIR/home/.config/niri"
+assert_absent "$CASE_DIR/sessions/umbriel.desktop" # start-umbriel starts its own user bus.
+assert_contains "$CASE_DIR/etc/greetd.toml" '^command = ".*/noctalia-greeter-session"$'
+assert_link "$CASE_DIR/services/greetd" "$CASE_DIR/sv/greetd"
+assert_contains "$CASE_DIR/run.log" 'Umbriel \+ Noctalia selected'
+assert_not_contains "$CASE_DIR/run.log" 'Niri \+ Noctalia selected'
+snapshot > "$CASE_DIR/before"
+run_case $'4\nn'
+snapshot > "$CASE_DIR/after"
+cmp "$CASE_DIR/before" "$CASE_DIR/after" || fail 'Umbriel repeat changed files'
+
+# Umbriel exists only in UniversalRepository: without it there is nothing left to install.
+new_case umbriel_reject
+run_case $'4\nn\nn' apply 1
+assert_no_package umbriel
+assert_no_package noctalia
+assert_absent "$CASE_DIR/etc/universalrepository.conf"
+assert_contains "$CASE_DIR/run.log" 'Error: .*Umbriel'
+assert_not_contains "$CASE_DIR/run.log" 'Niri will use'
+assert_not_contains "$CASE_DIR/run.log" 'Setup completed'
+
+new_case umbriel_reject_with_sway
+run_case $'2 4\nn\nn'
+assert_package sway
+assert_no_package umbriel
+assert_no_package xdg-desktop-portal-umbriel
+assert_absent "$CASE_DIR/home/.config/umbriel"
+assert_contains "$CASE_DIR/run.log" 'Umbriel skipped'
+assert_not_contains "$CASE_DIR/run.log" 'Umbriel \+ Noctalia selected'
+
+new_case umbriel_unavailable
+UNAVAILABLE_PACKAGE=umbriel
+run_case $'1 4\ny\nn'
+assert_package noctalia
+assert_no_package umbriel
+assert_no_package xdg-desktop-portal-umbriel
+assert_absent "$CASE_DIR/home/.config/umbriel"
+assert_contains "$CASE_DIR/run.log" 'Umbriel skipped'
+assert_contains "$CASE_DIR/run.log" 'Niri \+ Noctalia selected'
+
+new_case umbriel_pulseaudio_existing
+echo pulseaudio > "$CASE_DIR/packages"
+run_case $'4\ny\nn'
+assert_contains "$CASE_DIR/home/.config/umbriel/config.toml" '^autostart = \["noctalia"\]$'
+
 new_case preserve_custom
-mkdir -p "$CASE_DIR/home/.config"/{niri,sway,xdg-desktop-portal,autostart,pipewire/pipewire.conf.d}
+mkdir -p "$CASE_DIR/home/.config"/{niri,sway,umbriel,xdg-desktop-portal,autostart,pipewire/pipewire.conf.d}
 printf '// custom niri\n' > "$CASE_DIR/home/.config/niri/config.kdl"
 printf '# custom sway\n' > "$CASE_DIR/home/.config/sway/config"
+printf '# custom umbriel\n' > "$CASE_DIR/home/.config/umbriel/config.toml"
 printf '[preferred]\ndefault=gtk;\n' > "$CASE_DIR/home/.config/xdg-desktop-portal/niri-portals.conf"
 printf '# custom pipewire\n' > "$CASE_DIR/home/.config/pipewire/pipewire.conf"
 printf '# custom system pipewire\n' > "$CASE_DIR/etc/pipewire/pipewire.conf"
@@ -774,12 +829,13 @@ printf '# custom wireplumber\n' > "$CASE_DIR/home/.config/pipewire/pipewire.conf
 ln -s /missing/custom-pulse.conf "$CASE_DIR/home/.config/pipewire/pipewire.conf.d/20-pipewire-pulse.conf"
 ln -s /missing/custom-alsa.conf "$CASE_DIR/etc/alsa/50-pipewire.conf"
 find "$CASE_DIR/home" "$CASE_DIR/etc" "$CASE_DIR/noctalia-greeter" "$CASE_DIR/backgrounds" -type f -exec sha256sum {} + > "$CASE_DIR/custom-checksums"
-run_case $'4\ny\nn'
+run_case $'5\ny\nn'
 sha256sum --quiet -c "$CASE_DIR/custom-checksums" || fail 'overwrote custom files'
 assert_link "$CASE_DIR/home/.config/pipewire/pipewire.conf.d/20-pipewire-pulse.conf" /missing/custom-pulse.conf
 assert_link "$CASE_DIR/etc/alsa/50-pipewire.conf" /missing/custom-alsa.conf
 assert_contains "$CASE_DIR/run.log" 'Custom PipeWire configuration preserved'
-run_case $'4\nn'
+assert_contains "$CASE_DIR/run.log" 'Preserving existing Umbriel configuration'
+run_case $'5\nn'
 sha256sum --quiet -c "$CASE_DIR/custom-checksums" || fail 'second run overwrote custom files'
 
 new_case pulseaudio_existing
@@ -799,13 +855,14 @@ for decision in y n; do
     GPU_OUTPUT='01:00.0 VGA compatible controller: NVIDIA Corporation AD106 [GeForce RTX 4060 Ti]'
     ln -s "$CASE_DIR/sv/dhcpcd" "$CASE_DIR/services/dhcpcd"
     snapshot > "$CASE_DIR/before"
-    run_case "$(printf '4\n%s\ny\ny\n' "$decision")" direct-dry
+    run_case "$(printf '5\n%s\ny\ny\n' "$decision")" direct-dry
     snapshot > "$CASE_DIR/after"
     cmp "$CASE_DIR/before" "$CASE_DIR/after" || fail 'dry-run modified system'
     [[ ! -s "$CASE_DIR/actions" ]] || fail 'dry-run executed a mutating mock'
     assert_contains "$CASE_DIR/run.log" '\[dry-run\] sv down'
     if [[ "$decision" == y ]]; then
         assert_contains "$CASE_DIR/run.log" '\[dry-run\] write .*/universalrepository.conf'
+        assert_contains "$CASE_DIR/run.log" '\[dry-run\] write .*/umbriel/config.toml'
     else
         assert_not_contains "$CASE_DIR/run.log" '\[dry-run\] write .*/universalrepository.conf'
     fi

@@ -6,7 +6,7 @@
 
 ## English
 
-Minimal, interactive post-installation script for Void Linux with selectable desktop options: Niri + optional Noctalia, Sway, KDE Plasma, or all three. The script retains `set -euo pipefail` and supports `--dry-run`.
+Minimal, interactive post-installation script for Void Linux with selectable desktop options: Niri + optional Noctalia, Sway, KDE Plasma, Umbriel + Noctalia, or all of them. The script retains `set -euo pipefail` and supports `--dry-run`.
 
 ### Requirements and installation
 
@@ -33,11 +33,11 @@ For the bundled wallpaper, use the Git clone installation so `void-desktop-setup
 
 ### Package sources and Noctalia consent
 
-Niri, Sway and KDE (`kde-plasma`) use official Void packages. Noctalia and Noctalia Greeter use `https://universalrepo.pages.dev/void`, a **third-party repository not maintained by Void Linux**.
+Niri, Sway and KDE (`kde-plasma`) use official Void packages. Noctalia, Noctalia Greeter and [Umbriel](https://github.com/noctalia-dev/umbriel), Noctalia's own Wayland compositor, use `https://universalrepo.pages.dev/void`, a **third-party repository not maintained by Void Linux**. It currently provides x86_64 glibc packages only.
 
-The Noctalia option installs `dejavu-fonts-ttf` so minimal systems can render text. For the stock Niri and Sway sessions, it creates `/usr/local/share/wayland-sessions/niri.desktop` and `sway.desktop`, which launch the compositor through `dbus-run-session` and so provide a user D-Bus bus when logging in through the greeter. This also applies to a compositor added in a later run. Existing local entries and customized launch commands are preserved.
+The Noctalia options install `dejavu-fonts-ttf` so minimal systems can render text. For the stock Niri and Sway sessions, it creates `/usr/local/share/wayland-sessions/niri.desktop` and `sway.desktop`, which launch the compositor through `dbus-run-session` and so provide a user D-Bus bus when logging in through the greeter. This also applies to a compositor added in a later run. Umbriel's packaged session (`start-umbriel`) already starts its own user bus. Existing local entries and customized launch commands are preserved.
 
-Choosing Niri + Noctalia (or all desktops) asks explicitly before adding that repository. Only `y`/`Y` accepts. Before installing Noctalia, a separate `xbps-install -S` reads key approval from the interactive terminal without `-y`, and the packages are looked up in the synchronized metadata, because XBPS also reports success when a repository is unreachable. If the key is declined or the packages are unavailable, the script removes the repository file it has just added (a declined key would block every later install) and continues without Noctalia. A repository that was already configured is never modified; the script explains the problem instead. Declining the repository keeps Niri from the official repositories and skips Noctalia, its greeter and greetd integration. The same prompt is simulated in `--dry-run` without writing a repository file.
+Choosing Niri + Noctalia, Umbriel + Noctalia or all desktops asks once, explicitly, before adding that repository. Only `y`/`Y` accepts. Before installing Noctalia, a separate `xbps-install -S` reads key approval from the interactive terminal without `-y`, and the packages are looked up in the synchronized metadata, because XBPS also reports success when a repository is unreachable. If the key is declined or the packages are unavailable, the script removes the repository file it has just added (a declined key would block every later install) and continues without Noctalia. A repository that was already configured is never modified; the script explains the problem instead. Declining the repository keeps Niri from the official repositories and skips Noctalia, its greeter and greetd integration. Umbriel is only available from UniversalRepository, so it is skipped too; if it was the only desktop selected, the script stops because nothing is left to install. The same prompt is simulated in `--dry-run` without writing a repository file.
 
 An existing active `repository=` entry for `https://universalrepo.pages.dev/void`, or for the project's SourceForge address `https://sourceforge.net/projects/universalrepository/files/void` (with an optional trailing slash), is reused from `/etc/xbps.d/*.conf` or `/usr/share/xbps.d/*.conf`; no duplicate or new consent prompt is added. System files masked by an `/etc/xbps.d` file of the same name are ignored, as in XBPS. A different existing file at `/etc/xbps.d/10-universalrepository.conf` is preserved, and adding Noctalia is skipped with a warning. XBPS remains responsible for repository signature checks and key import prompts; it asks even with `-y`, so the script always connects it to the interactive terminal, also when piped into Bash.
 
@@ -62,7 +62,7 @@ NVIDIA selection uses known chip codenames (TU/GA/AD/GH/GB, GM/GP/GV, GK, GF) an
 
 Recognized NVIDIA branches use `void-repo-nonfree`, the corresponding `<driver>-opencl` package and `vulkan-loader`. `nvidia-settings` is bundled in the driver package, not installed as a separate package. Outside dry runs, the branch must exist in synchronized XBPS metadata; otherwise the script falls back to Mesa/Nouveau. A different already installed NVIDIA branch is preserved and requires manual migration.
 
-For supported DRM branches, a new `/etc/modprobe.d/nvidia-modeset.conf` contains `options nvidia-drm modeset=1`. Existing configurations remain untouched. No DRM option is added for `nvidia390`; no kernel command line is edited. **`nvidia470` and `nvidia390` lack the GBM support needed by Niri/Sway**: use Nouveau or a compatible X11 session for that hardware.
+For supported DRM branches, a new `/etc/modprobe.d/nvidia-modeset.conf` contains `options nvidia-drm modeset=1`. Existing configurations remain untouched. No DRM option is added for `nvidia390`; no kernel command line is edited. **`nvidia470` and `nvidia390` lack the GBM support needed by Niri/Sway/Umbriel**: use Nouveau or a compatible X11 session for that hardware.
 
 Intel uses `libva-intel-driver` (`i965`) for the PCI IDs that `iHD` does not support (GPUs older than Broadwell, and Cherry Trail, from the Linux kernel's ID table) and for the names matched by the existing HD/GMA/generation heuristic. Any other Intel GPU uses `intel-media-driver` (`iHD`). A new `/etc/profile.d/intel-gpu.sh` selects VA-API and `VDPAU_DRIVER=va_gl`. An existing profile is preserved.
 
@@ -78,17 +78,17 @@ PipeWire, WirePlumber and pipewire-pulse run **in the user session**, never as n
 
 PipeWire then launches WirePlumber and its PulseAudio interface in the documented order. Applications using PulseAudio or ALSA have their respective interfaces prepared.
 
-Plasma receives `~/.config/autostart/pipewire.desktop` linked to the packaged desktop file. New Niri configurations use `spawn-at-startup "pipewire"`; new Sway configurations include `/etc/sway/config`, bind `Mod+Return` and `Mod+d` to the installed Kitty and Fuzzel (the default config expects foot and wmenu), start PipeWire and import the Wayland environment into the D-Bus activation environment. Existing compositor configurations are preserved with a reminder to integrate startup manually.
+Plasma receives `~/.config/autostart/pipewire.desktop` linked to the packaged desktop file. New Niri configurations use `spawn-at-startup "pipewire"`; new Sway configurations include `/etc/sway/config`, bind `Mod+Return` and `Mod+d` to the installed Kitty and Fuzzel (the default config expects foot and wmenu), start PipeWire and import the Wayland environment into the D-Bus activation environment. New Umbriel configurations include the packaged `/usr/share/umbriel/config.toml` and start PipeWire and Noctalia through `autostart`. Existing compositor configurations are preserved with a reminder to integrate startup manually.
 
 If `pulseaudio` is installed or a global audio service already exists, the script warns and skips adding automatic audio startup. Stop/remove PulseAudio and migrate global audio services manually before using PipeWire. Custom PipeWire configurations and conflicting links are preserved; reconcile their startup overrides manually. Missing required package examples also suppress automatic startup.
 
 ### Seats, sessions and portals
 
-The default is `elogind` with `dbus` and `wireplumber-elogind`, providing seat access, login sessions and `XDG_RUNTIME_DIR` for Niri, Sway and Plasma. No additional seatd service or broad device-access groups are needed for this default.
+The default is `elogind` with `dbus` and `wireplumber-elogind`, providing seat access, login sessions and `XDG_RUNTIME_DIR` for Niri, Sway, Umbriel and Plasma. No additional seatd service or broad device-access groups are needed for this default.
 
 The script distinguishes an installed elogind package from enabled `elogind`, `seatd` and `turnstiled` services, and reports each state independently. Enabled means a runit entry exists; this does not prove that the daemon is running or managing the current session. Elogind can also be activated through D-Bus, so inspect the live session separately when necessary.
 
-For Niri/Sway, an existing enabled seatd/turnstile stack is retained when the elogind service is not enabled, **even if the elogind package is installed**. Missing components are installed and enabled, and the user receives `_seatd`, `audio` and `video` membership. Seatd handles seats; turnstile supplies runtime directories and session management. If elogind and seatd are already enabled, both are preserved and `_seatd` membership is prepared; no extra turnstile service is added.
+For Niri/Sway/Umbriel, an existing enabled seatd/turnstile stack is retained when the elogind service is not enabled, **even if the elogind package is installed**. Missing components are installed and enabled, and the user receives `_seatd`, `audio` and `video` membership. Seatd handles seats; turnstile supplies runtime directories and session management. If elogind and seatd are already enabled, both are preserved and `_seatd` membership is prepared; no extra turnstile service is added.
 
 The current Void Handbook permits turnstile with or without elogind. When both services are enabled, the script checks `/etc/turnstile/turnstiled.conf` for an unambiguous `manage_rundir = no`, leaving runtime-directory management to elogind. It never edits that file or removes/restarts existing session services. Missing/unreadable configuration, duplicate assignments, invalid values or oversized lines produce a clear warning; an already enabled combination is preserved without aborting. The check requires one explicit `no` assignment (case-sensitive, allowing surrounding whitespace); a commented-out setting or `no # comment` is not confirmation. Inspect whether the running daemon has loaded the configuration before logging in again. This coexistence is supported currently and may change in future Void releases.
 
@@ -99,6 +99,7 @@ A graphical session needs a **user D-Bus bus** as well as `XDG_RUNTIME_DIR`. For
 ```bash
 dbus-run-session niri --session
 dbus-run-session sway
+start-umbriel  # starts its own user bus
 ```
 
 Use the display manager's appropriate session entry when available. Validate greetd/Noctalia session entries separately. The script does not configure SDDM or replace an existing login manager: when another display manager is enabled, greetd is neither configured nor enabled.
@@ -108,8 +109,9 @@ Use the display manager's appropriate session entry when available. Validate gre
 | KDE Plasma | `xdg-desktop-portal-kde` + GTK fallback; packaged KDE selection |
 | Sway | `xdg-desktop-portal-wlr` + GTK; `sway-portals.conf` routes screenshots/screencasts to wlroots and other interfaces to GTK |
 | Niri | `xdg-desktop-portal-gnome` + GTK; `niri-portals.conf` routes access, notifications and file selection to GTK, avoiding a Nautilus requirement; also installs `gnome-keyring` for the Secret portal |
+| Umbriel | `xdg-desktop-portal-umbriel` + GTK; the package's own `umbriel-portals.conf` is used and no user file is written |
 
-All selections include `xdg-desktop-portal` and `xdg-desktop-portal-gtk`. Backends are installed only for the selected desktops; selecting all installs all three with desktop-specific routing. Existing portal configuration is never overwritten. Niri's portal support requires starting it as a session (`--session`); Sway's generated configuration imports `WAYLAND_DISPLAY` and `XDG_CURRENT_DESKTOP=sway`. Keyring unlocking/PAM integration is not configured automatically.
+All selections include `xdg-desktop-portal` and `xdg-desktop-portal-gtk`. Backends are installed only for the selected desktops; selecting all installs all of them with desktop-specific routing. Existing portal configuration is never overwritten. Niri's portal support requires starting it as a session (`--session`); Sway's generated configuration imports `WAYLAND_DISPLAY` and `XDG_CURRENT_DESKTOP=sway`. Keyring unlocking/PAM integration is not configured automatically.
 
 ### NetworkManager and services
 
@@ -127,7 +129,7 @@ Other global services enabled when present are `dbus`, the chosen session manage
 
 Existing files, custom symlinks (including dangling links), wallpapers and service entries are preserved. Identical files and expected symlinks are reused. New user configuration directories/files belong to the desktop user; existing trees are not recursively chowned. Installed packages are skipped. One backed-up migration is greetd's recognized, unmodified `agreety --cmd /bin/sh` default: when Noctalia is selected, it is backed up once as `config.toml.void-desktop-setup.bak` and its session is changed to `noctalia-greeter-session`. The packaged virtual terminal (`vt = 7`) is kept, because Void's agetty services own tty1–tty6; the script warns when greetd shares a terminal with an enabled agetty, as with the `vt = 1` written by earlier versions. A custom greetd file or an existing backup prevents automatic migration, with a warning and no new greetd service activation.
 
-The minimal new Niri configuration retains keyboard layout `es` and the Kitty/Fuzzel shortcuts. Accepted Noctalia starts with `noctalia --daemon` when its binary is available. The greeter uses the installed `noctalia-greeter-session` wrapper and an existing `_greeter` or `greeter` account. Its state directory and new `greeter.toml` are created with that account's ownership. Existing custom greeter settings remain untouched.
+The minimal new Niri configuration retains keyboard layout `es` and the Kitty/Fuzzel shortcuts. The new Umbriel configuration uses the same layout and adds `Mod+Shift+E` for Fuzzel to the packaged shortcuts, such as `Mod+Return` (Kitty), `Mod` alone (Noctalia launcher), `Mod+Q` (close window) and `Mod+Escape` (quit, after confirming with Enter). Accepted Noctalia starts with `noctalia --daemon` when its binary is available. The greeter uses the installed `noctalia-greeter-session` wrapper and an existing `_greeter` or `greeter` account. Its state directory and new `greeter.toml` are created with that account's ownership. Existing custom greeter settings remain untouched.
 
 For a fresh Noctalia profile, the bundled JPEG is installed in `/usr/share/backgrounds/` and selected through `~/.config/noctalia/00-void-desktop-setup.toml`. Existing TOML, legacy `settings.json`, or GUI-managed `~/.local/state/noctalia/settings.toml` prevent profile seeding and are preserved. The greeter receives the same image with `fill_mode = "crop"` and a complete Synced palette, required by Greeter 1.2.1. A comment-only packaged greeter file or the script's old minimal wallpaper settings can be upgraded once, with a `greeter.toml.void-desktop-setup.bak` backup; other settings and symlinks are preserved.
 
@@ -147,10 +149,12 @@ shellcheck void-desktop-setup.sh tests/mock-smoke-tests.sh  # when installed
 
 The mock harness runs package, group and service commands as mocks, and real file operations only in temporary directories. Apply runs source the actual script and replace platform preflight checks; direct and stdin-fed dry runs exercise its normal entrypoint, including the executable bit and piped installation path. Scenarios cover Intel/AMD, multiple NVIDIA generations, unknown/mixed GPUs, each desktop, audio/Bluetooth/Vulkan, session alternatives, network consent/conflicts/failure, Noctalia consent/reuse, repository failures, custom files/links, repeated execution and dry-run snapshots. Input paths have timeouts so missing input cannot hang the suite.
 
-The Niri + Noctalia path was installed in a Void live QEMU VM on 2026-10-04. On 2026-10-10, graphical greeter login, a Niri session with a user D-Bus bus, Noctalia, Kitty, and the bundled wallpaper in both the greeter and desktop were verified with KVM and VirtIO OpenGL. Generated configuration passed `niri validate` and `noctalia config validate`. Remaining checks include:
+The Niri + Noctalia path was installed in a Void live QEMU VM on 2026-10-04. On 2026-10-10, graphical greeter login, a Niri session with a user D-Bus bus, Noctalia, Kitty, and the bundled wallpaper in both the greeter and desktop were verified with KVM and VirtIO OpenGL. Generated configuration passed `niri validate` and `noctalia config validate`.
+
+Umbriel was checked on 2026-12-25, but not on Void: the generated configuration passed `umbriel config validate` (1.1.0), and in a QEMU VM with software rendering the packaged `start-umbriel` launched `pipewire` and Noctalia with a user D-Bus bus, applied the `es` layout and responded to the Kitty, Fuzzel, launcher and quit shortcuts. Repository setup (key accepted or declined, unreachable repository) was checked with real XBPS and local signed test repositories. Remaining checks include:
 
 - XBPS availability for the target architecture/libc; NVIDIA DKMS against the actual kernel/headers, DRM/KMS and RTX 4060 Ti login. NVIDIA's nonfree packages are architecture/libc limited.
-- Niri/Sway/Plasma login, seat permissions, D-Bus activation, runtime directories and portal file dialogs/screensharing.
+- Umbriel installation and greeter login on an installed Void system; Niri/Sway/Plasma login, seat permissions, D-Bus activation, runtime directories and portal file dialogs/screensharing.
 - `wpctl status`; `pactl info` (install `pulseaudio-utils` for `pactl`); ALSA application audio; Bluetooth pairing and headset playback/microphone/profile switching.
 - Network migration, Wi-Fi credentials, reconnect behavior and restart/reboot persistence, using a local console.
 - Third-party Noctalia package layout, greeter user/permissions and session entries after a reboot on an installed Void system.
@@ -166,17 +170,18 @@ Nouveau fallback does not remove existing NVIDIA packages/blacklists or guarante
 - Void Handbook: [XBPS repositories](https://docs.voidlinux.org/xbps/repositories/index.html), [configuration precedence / changing mirrors](https://docs.voidlinux.org/xbps/repositories/mirrors/changing.html).
 - Official [Void package templates](https://github.com/void-linux/void-packages/tree/818cc6ea4ef4b9667e430270adc1451874053e11/srcpkgs) checked for current package names/subpackages, services and examples.
 - Niri: [important software / portals](https://niri-wm.github.io/niri/Important-Software.html), [session startup](https://niri-wm.github.io/niri/Getting-Started.html), [portal defaults](https://github.com/niri-wm/niri/blob/main/resources/niri-portals.conf).
+- Umbriel: [configuration](https://github.com/noctalia-dev/umbriel/blob/main/docs/user/configuration.md), [getting started](https://github.com/noctalia-dev/umbriel/blob/main/docs/user/getting-started.md) and [Noctalia settings for Umbriel](https://github.com/noctalia-dev/noctalia/blob/main/docs/user/compositor-settings/umbriel.mdx); [UniversalRepository](https://github.com/universalrepository/packages).
 - Turnstile: [configuration syntax](https://github.com/chimera-linux/turnstile/blob/v0.1.11/turnstiled.conf.in), [boolean parser](https://github.com/chimera-linux/turnstile/blob/v0.1.11/src/cfg_utils.cc), matching the version in Void's package template.
 
 ### License and acknowledgments
 
-See [LICENSE](LICENSE). Thanks to [Void Linux](https://voidlinux.org/), [Niri](https://github.com/niri-wm/niri), [Noctalia](https://github.com/noctalia-dev/noctalia), [Sway](https://swaywm.org/) and [KDE Plasma](https://kde.org/plasma-desktop).
+See [LICENSE](LICENSE). Thanks to [Void Linux](https://voidlinux.org/), [Niri](https://github.com/niri-wm/niri), [Noctalia](https://github.com/noctalia-dev/noctalia), [Umbriel](https://github.com/noctalia-dev/umbriel), [Sway](https://swaywm.org/) and [KDE Plasma](https://kde.org/plasma-desktop).
 
 ---
 
 ## Español
 
-Script minimalista e interactivo de post-instalación de Void Linux: Niri + Noctalia opcional, Sway, KDE Plasma o los tres. Conserva `set -euo pipefail` y permite `--dry-run`.
+Script minimalista e interactivo de post-instalación de Void Linux: Niri + Noctalia opcional, Sway, KDE Plasma, Umbriel + Noctalia o todos ellos. Conserva `set -euo pipefail` y permite `--dry-run`.
 
 ### Requisitos e instalación
 
@@ -200,11 +205,11 @@ Para incluir el fondo, instala mediante Git y mantén `void-desktop-setup-defaul
 
 ### Fuentes y consentimiento para Noctalia
 
-Niri, Sway y KDE (`kde-plasma`) usan paquetes oficiales de Void. Noctalia y Noctalia Greeter utilizan `https://universalrepo.pages.dev/void`: **repositorio de terceros no mantenido oficialmente por Void Linux**.
+Niri, Sway y KDE (`kde-plasma`) usan paquetes oficiales de Void. Noctalia, Noctalia Greeter y [Umbriel](https://github.com/noctalia-dev/umbriel), el compositor Wayland propio de Noctalia, utilizan `https://universalrepo.pages.dev/void`: **repositorio de terceros no mantenido oficialmente por Void Linux**. Actualmente solo ofrece paquetes para x86_64 glibc.
 
-La opción Noctalia instala `dejavu-fonts-ttf` para poder dibujar texto en sistemas mínimos. Para las sesiones originales de Niri y Sway, crea `/usr/local/share/wayland-sessions/niri.desktop` y `sway.desktop`, que arrancan el compositor con `dbus-run-session` y proporcionan así un bus D-Bus de usuario al entrar desde el greeter. También se aplica a un compositor añadido en una ejecución posterior. Se conservan las entradas locales existentes y las órdenes de inicio personalizadas.
+Las opciones con Noctalia instalan `dejavu-fonts-ttf` para poder dibujar texto en sistemas mínimos. Para las sesiones originales de Niri y Sway, crea `/usr/local/share/wayland-sessions/niri.desktop` y `sway.desktop`, que arrancan el compositor con `dbus-run-session` y proporcionan así un bus D-Bus de usuario al entrar desde el greeter. También se aplica a un compositor añadido en una ejecución posterior. La sesión del paquete de Umbriel (`start-umbriel`) ya inicia su propio bus de usuario. Se conservan las entradas locales existentes y las órdenes de inicio personalizadas.
 
-Al seleccionar Niri + Noctalia o todos los escritorios, se solicita consentimiento explícito antes de añadirlo. Solo `y`/`Y` acepta. Antes de instalar Noctalia, un `xbps-install -S` separado lee la aprobación de claves desde el terminal interactivo sin `-y` y después se buscan los paquetes en los metadatos sincronizados, porque XBPS también termina sin error cuando un repositorio no responde. Si se rechaza la clave o los paquetes no están disponibles, el script elimina el archivo de repositorio que acaba de añadir (una clave rechazada bloquearía cualquier instalación posterior) y continúa sin Noctalia. Un repositorio que ya estuviera configurado nunca se modifica; solo se explica el problema. Rechazar el repositorio mantiene Niri desde los repositorios oficiales y omite Noctalia, su greeter y la integración greetd. `--dry-run` simula la misma decisión sin escribir archivos.
+Al seleccionar Niri + Noctalia, Umbriel + Noctalia o todos los escritorios, se solicita una sola vez consentimiento explícito antes de añadirlo. Solo `y`/`Y` acepta. Antes de instalar Noctalia, un `xbps-install -S` separado lee la aprobación de claves desde el terminal interactivo sin `-y` y después se buscan los paquetes en los metadatos sincronizados, porque XBPS también termina sin error cuando un repositorio no responde. Si se rechaza la clave o los paquetes no están disponibles, el script elimina el archivo de repositorio que acaba de añadir (una clave rechazada bloquearía cualquier instalación posterior) y continúa sin Noctalia. Un repositorio que ya estuviera configurado nunca se modifica; solo se explica el problema. Rechazar el repositorio mantiene Niri desde los repositorios oficiales y omite Noctalia, su greeter y la integración greetd. Umbriel solo está en UniversalRepository, así que también se omite; si era el único escritorio elegido, el script se detiene porque no queda nada que instalar. `--dry-run` simula la misma decisión sin escribir archivos.
 
 Si ya existe una entrada `repository=` activa para `https://universalrepo.pages.dev/void`, o para la dirección del proyecto en SourceForge `https://sourceforge.net/projects/universalrepository/files/void` (con barra final opcional), en `/etc/xbps.d/*.conf` o `/usr/share/xbps.d/*.conf`, se reutiliza sin duplicarla ni repetir la confirmación. Se ignoran archivos del sistema anulados por un archivo con el mismo nombre en `/etc/xbps.d`, como hace XBPS. Un archivo distinto existente en `/etc/xbps.d/10-universalrepository.conf` se conserva: se avisa y se omite Noctalia. XBPS sigue comprobando las firmas y solicitando la importación de claves; pregunta incluso con `-y`, así que el script siempre lo conecta al terminal interactivo, también en la instalación canalizada.
 
@@ -229,7 +234,7 @@ La selección NVIDIA usa codenames conocidos (TU/GA/AD/GH/GB, GM/GP/GV, GK, GF) 
 
 Las ramas reconocidas añaden `void-repo-nonfree`, el paquete `<driver>-opencl` correspondiente y `vulkan-loader`. `nvidia-settings` viene incluido en el driver; no se instala un paquete independiente con ese nombre. Fuera de `--dry-run`, se verifica que la rama exista en los metadatos XBPS sincronizados. Si no está disponible, se usa Mesa/Nouveau. Una rama NVIDIA distinta ya instalada se conserva y exige migración manual.
 
-Para ramas con DRM compatible se crea, si no existe, `/etc/modprobe.d/nvidia-modeset.conf` con `options nvidia-drm modeset=1`. No se modifica la línea del kernel ni se añade esa opción para `nvidia390`. **`nvidia470` y `nvidia390` carecen del soporte GBM necesario para Niri/Sway**: usa Nouveau o una sesión X11 compatible.
+Para ramas con DRM compatible se crea, si no existe, `/etc/modprobe.d/nvidia-modeset.conf` con `options nvidia-drm modeset=1`. No se modifica la línea del kernel ni se añade esa opción para `nvidia390`. **`nvidia470` y `nvidia390` carecen del soporte GBM necesario para Niri/Sway/Umbriel**: usa Nouveau o una sesión X11 compatible.
 
 Intel usa `libva-intel-driver` (`i965`) para los ID PCI que `iHD` no admite (GPU anteriores a Broadwell y Cherry Trail, según la tabla de ID del kernel Linux) y para los nombres que reconoce la heurística HD/GMA/generación existente. Las demás GPU Intel usan `intel-media-driver` (`iHD`). Un perfil nuevo `/etc/profile.d/intel-gpu.sh` selecciona VA-API y `VDPAU_DRIVER=va_gl`; los perfiles existentes se conservan.
 
@@ -245,17 +250,17 @@ PipeWire, WirePlumber y pipewire-pulse funcionan **en la sesión del usuario**; 
 
 PipeWire inicia WirePlumber y la interfaz PulseAudio en el orden recomendado. Quedan preparadas las interfaces para aplicaciones PulseAudio y ALSA.
 
-En Plasma se enlaza `~/.config/autostart/pipewire.desktop` al archivo del paquete. Las configuraciones nuevas de Niri usan `spawn-at-startup "pipewire"`. Las nuevas de Sway incluyen `/etc/sway/config`, asignan `Mod+Return` y `Mod+d` a Kitty y Fuzzel, que sí se instalan (la configuración original espera foot y wmenu), arrancan PipeWire e importan el entorno Wayland a D-Bus. Si ya hay configuración del compositor, se conserva y se avisa para integrar el arranque manualmente.
+En Plasma se enlaza `~/.config/autostart/pipewire.desktop` al archivo del paquete. Las configuraciones nuevas de Niri usan `spawn-at-startup "pipewire"`. Las nuevas de Sway incluyen `/etc/sway/config`, asignan `Mod+Return` y `Mod+d` a Kitty y Fuzzel, que sí se instalan (la configuración original espera foot y wmenu), arrancan PipeWire e importan el entorno Wayland a D-Bus. Las nuevas de Umbriel incluyen `/usr/share/umbriel/config.toml`, del paquete, y arrancan PipeWire y Noctalia mediante `autostart`. Si ya hay configuración del compositor, se conserva y se avisa para integrar el arranque manualmente.
 
 Si está instalado `pulseaudio` o existe un servicio global de audio, se avisa y se omite añadir arranque automático. Detén/desinstala PulseAudio y migra los servicios globales manualmente antes de usar PipeWire. Las configuraciones personalizadas y enlaces diferentes se conservan y pueden necesitar reconciliación. Si faltan los ejemplos de paquetes necesarios, también se omite el arranque automático.
 
 ### Seats, sesiones y portales
 
-Por defecto se usan `elogind`, `dbus` y `wireplumber-elogind`: proporcionan acceso al seat, sesiones y `XDG_RUNTIME_DIR` para Niri, Sway y Plasma. No se añade seatd ni se necesitan grupos amplios de acceso a dispositivos en esta opción.
+Por defecto se usan `elogind`, `dbus` y `wireplumber-elogind`: proporcionan acceso al seat, sesiones y `XDG_RUNTIME_DIR` para Niri, Sway, Umbriel y Plasma. No se añade seatd ni se necesitan grupos amplios de acceso a dispositivos en esta opción.
 
 El script distingue el paquete elogind instalado de los servicios `elogind`, `seatd` y `turnstiled` habilitados, e informa cada estado por separado. Habilitado significa que existe una entrada runit; no demuestra que el daemon esté ejecutándose ni gestionando la sesión actual. Elogind también puede activarse mediante D-Bus: revisa la sesión real cuando corresponda.
 
-Para Niri/Sway se conserva una pila seatd/turnstile habilitada cuando el servicio elogind no lo está, **aunque el paquete elogind esté instalado**. Se instalan/activan los componentes que falten y se añade el usuario a `_seatd`, `audio` y `video`. Seatd gestiona seats; turnstile proporciona directorios de runtime y sesiones. Si elogind y seatd ya están habilitados, se conservan ambos y se prepara el grupo `_seatd`; no se añade otro servicio turnstile.
+Para Niri/Sway/Umbriel se conserva una pila seatd/turnstile habilitada cuando el servicio elogind no lo está, **aunque el paquete elogind esté instalado**. Se instalan/activan los componentes que falten y se añade el usuario a `_seatd`, `audio` y `video`. Seatd gestiona seats; turnstile proporciona directorios de runtime y sesiones. Si elogind y seatd ya están habilitados, se conservan ambos y se prepara el grupo `_seatd`; no se añade otro servicio turnstile.
 
 El Handbook actual permite turnstile con o sin elogind. Si ambos servicios están habilitados, se comprueba `/etc/turnstile/turnstiled.conf` buscando un `manage_rundir = no` inequívoco, dejando la gestión del runtime a elogind. Nunca se modifica ese archivo ni se eliminan/reinician servicios de sesión existentes. Configuración ausente/no legible, asignaciones duplicadas, valores inválidos o líneas demasiado largas producen una advertencia clara: se conserva la combinación ya habilitada sin abortar. Se exige una única asignación explícita `no`, sensible a mayúsculas y permitiendo espacios; una línea comentada o `no # comentario` no confirma la opción. Verifica que el daemon haya cargado esa configuración antes de iniciar otra sesión. La coexistencia está admitida actualmente y puede cambiar en futuras versiones de Void.
 
@@ -266,6 +271,7 @@ La sesión gráfica necesita **D-Bus de usuario** y `XDG_RUNTIME_DIR`. Desde una
 ```bash
 dbus-run-session niri --session
 dbus-run-session sway
+start-umbriel  # inicia su propio bus de usuario
 ```
 
 También puedes usar la entrada adecuada del gestor de login. Verifica las entradas greetd/Noctalia por separado. El script no configura SDDM ni reemplaza el gestor de login existente: si hay otro gestor activado, no configura ni activa greetd.
@@ -275,8 +281,9 @@ También puedes usar la entrada adecuada del gestor de login. Verifica las entra
 | KDE Plasma | `xdg-desktop-portal-kde` + GTK como fallback; selección del paquete KDE |
 | Sway | `xdg-desktop-portal-wlr` + GTK; `sway-portals.conf` dirige capturas/screencasting a wlroots y el resto a GTK |
 | Niri | `xdg-desktop-portal-gnome` + GTK; `niri-portals.conf` usa GTK para acceso, notificaciones y archivos, evitando exigir Nautilus; instala también `gnome-keyring` para Secret |
+| Umbriel | `xdg-desktop-portal-umbriel` + GTK; se usa el `umbriel-portals.conf` del propio paquete y no se escribe ningún archivo de usuario |
 
-Siempre se instalan `xdg-desktop-portal` y `xdg-desktop-portal-gtk`. Solo se añaden backends para los escritorios seleccionados; seleccionar todos instala los tres con rutas específicas por escritorio. Se conservan las configuraciones existentes. Niri necesita arrancar como sesión (`--session`); la configuración Sway generada importa `WAYLAND_DISPLAY` y `XDG_CURRENT_DESKTOP=sway`. No se configura automáticamente el desbloqueo del keyring ni su integración PAM.
+Siempre se instalan `xdg-desktop-portal` y `xdg-desktop-portal-gtk`. Solo se añaden backends para los escritorios seleccionados; seleccionar todos instala los de cada escritorio con sus rutas específicas. Se conservan las configuraciones existentes. Niri necesita arrancar como sesión (`--session`); la configuración Sway generada importa `WAYLAND_DISPLAY` y `XDG_CURRENT_DESKTOP=sway`. No se configura automáticamente el desbloqueo del keyring ni su integración PAM.
 
 ### NetworkManager y servicios
 
@@ -294,7 +301,7 @@ Los demás servicios globales son `dbus`, el gestor de sesiones elegido, `blueto
 
 Se conservan archivos, enlaces personalizados (incluidos los rotos), wallpapers y entradas de servicio. Los archivos idénticos y enlaces esperados se reutilizan. Los nuevos archivos/directorios de usuario pertenecen al usuario de escritorio; no se hace `chown` recursivo de árboles existentes. Se omiten paquetes ya instalados. Una migración con copia de respaldo es la configuración predeterminada reconocible de greetd (`agreety --cmd /bin/sh`): al elegir Noctalia, se guarda una copia única `config.toml.void-desktop-setup.bak` y se cambia su sesión a `noctalia-greeter-session`. Se mantiene la terminal virtual del paquete (`vt = 7`), porque los servicios agetty de Void ocupan tty1–tty6; se avisa si greetd comparte terminal con un agetty activado, como ocurre con el `vt = 1` que escribían versiones anteriores. Una configuración personalizada o una copia ya existente impiden la migración automática; se avisa y no se activa un servicio greetd nuevo.
 
-La configuración mínima nueva de Niri mantiene teclado `es` y atajos Kitty/Fuzzel. Al aceptar Noctalia, se arranca con `noctalia --daemon` si existe el binario. El greeter utiliza `noctalia-greeter-session` y una cuenta `_greeter` o `greeter` existente. El directorio de estado y el nuevo `greeter.toml` se crean con su propietario; las configuraciones personalizadas se conservan.
+La configuración mínima nueva de Niri mantiene teclado `es` y atajos Kitty/Fuzzel. La nueva de Umbriel usa el mismo teclado y añade `Mod+Shift+E` para Fuzzel a los atajos del paquete, como `Mod+Return` (Kitty), `Mod` solo (lanzador de Noctalia), `Mod+Q` (cerrar ventana) y `Mod+Escape` (salir, confirmando con Enter). Al aceptar Noctalia, se arranca con `noctalia --daemon` si existe el binario. El greeter utiliza `noctalia-greeter-session` y una cuenta `_greeter` o `greeter` existente. El directorio de estado y el nuevo `greeter.toml` se crean con su propietario; las configuraciones personalizadas se conservan.
 
 Para un perfil nuevo de Noctalia, se instala el JPEG incluido en `/usr/share/backgrounds/` y se selecciona mediante `~/.config/noctalia/00-void-desktop-setup.toml`. Si ya hay archivos TOML, el antiguo `settings.json` o ajustes de la interfaz en `~/.local/state/noctalia/settings.toml`, se conservan y no se añade esa configuración. El greeter recibe la misma imagen con `fill_mode = "crop"` y una paleta Synced completa, necesaria en Greeter 1.2.1. Un archivo del paquete con solo comentarios o la configuración mínima del fondo generada por versiones anteriores del script se actualizan una vez, con copia `greeter.toml.void-desktop-setup.bak`; otras configuraciones y enlaces se conservan.
 
@@ -314,10 +321,12 @@ shellcheck void-desktop-setup.sh tests/mock-smoke-tests.sh  # si está instalado
 
 El harness simula paquetes, grupos y servicios; las operaciones reales de archivos quedan en directorios temporales. Las ejecuciones de aplicación cargan el script real y sustituyen las comprobaciones de plataforma; los dry runs directos y por entrada estándar prueban la entrada normal, incluido el permiso de ejecución y la instalación canalizada. Se cubren Intel/AMD, generaciones NVIDIA, GPU desconocidas/mezcladas, cada escritorio, audio/Bluetooth/Vulkan, alternativas de sesión, red/conflictos/consentimiento/fallos, Noctalia, fallos del repositorio, configuraciones/enlaces personalizados, segunda ejecución y snapshots de dry run. Las entradas tienen timeout para evitar bloqueos.
 
-La ruta Niri + Noctalia se instaló en una VM live de Void con QEMU el 2026-10-04. El 2026-10-10 se verificaron el acceso gráfico, la sesión Niri con D-Bus de usuario, Noctalia, Kitty y el fondo incluido tanto en el greeter como en el escritorio, con KVM y VirtIO OpenGL. La configuración generada pasó `niri validate` y `noctalia config validate`. Queda por comprobar:
+La ruta Niri + Noctalia se instaló en una VM live de Void con QEMU el 2026-10-04. El 2026-10-10 se verificaron el acceso gráfico, la sesión Niri con D-Bus de usuario, Noctalia, Kitty y el fondo incluido tanto en el greeter como en el escritorio, con KVM y VirtIO OpenGL. La configuración generada pasó `niri validate` y `noctalia config validate`.
+
+Umbriel se comprobó el 2026-12-25, pero no en Void: la configuración generada pasó `umbriel config validate` (1.1.0) y, en una VM de QEMU con renderizado por software, el `start-umbriel` del paquete lanzó `pipewire` y Noctalia con un bus D-Bus de usuario, aplicó el teclado `es` y respondió a los atajos de Kitty, Fuzzel, lanzador y salir. La configuración del repositorio (clave aceptada o rechazada, repositorio inaccesible) se comprobó con XBPS real y repositorios locales firmados de prueba. Queda por comprobar:
 
 - Paquetes XBPS para arquitectura/libc objetivo; DKMS NVIDIA con kernel/headers reales, DRM/KMS y login en RTX 4060 Ti. Los paquetes NVIDIA nonfree tienen restricciones de arquitectura/libc.
-- Login Niri/Sway/Plasma, permisos del seat, D-Bus, runtime y diálogos/screencasting de portales.
+- Instalación de Umbriel y acceso desde el greeter en un Void instalado; login Niri/Sway/Plasma, permisos del seat, D-Bus, runtime y diálogos/screencasting de portales.
 - `wpctl status`, `pactl info` (`pactl` requiere `pulseaudio-utils`), aplicaciones ALSA, emparejamiento Bluetooth y reproducción/micrófono/cambio de perfiles de auriculares.
 - Migración de red, credenciales Wi-Fi, reconexión y persistencia tras reiniciar, desde consola local.
 - Paquetes Noctalia de terceros, usuario/permisos del greeter y entradas de sesión tras reiniciar un Void instalado en disco.
@@ -326,4 +335,4 @@ El fallback Nouveau no elimina paquetes NVIDIA/blacklists anteriores ni garantiz
 
 ### Fuentes y licencia
 
-La sección [Documentation consulted](#documentation-consulted) enlaza todas las páginas oficiales del Handbook, los templates de paquetes de Void contrastados y la documentación de Niri utilizada. Consulta [LICENSE](LICENSE). Agradecimientos a Void Linux, Niri, Noctalia, Sway y KDE Plasma.
+La sección [Documentation consulted](#documentation-consulted) enlaza todas las páginas oficiales del Handbook, los templates de paquetes de Void contrastados y la documentación de Niri y Umbriel utilizada. Consulta [LICENSE](LICENSE). Agradecimientos a Void Linux, Niri, Noctalia, Umbriel, Sway y KDE Plasma.
