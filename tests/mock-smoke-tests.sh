@@ -172,6 +172,7 @@ run_case() {
         VDS_APPLICATIONS_DIR="$CASE_DIR/applications" VDS_ALSA_SHARE_DIR="$CASE_DIR/alsa-share" \
         VDS_ALSA_CONF_DIR="$CASE_DIR/etc/alsa" VDS_PIPEWIRE_SYSTEM_DIR="$CASE_DIR/etc/pipewire" \
         VDS_TURNSTILE_CONF="$CASE_DIR/etc/turnstile/turnstiled.conf" \
+        VDS_XORG_CONF_DIR="$CASE_DIR/etc/X11/xorg.conf.d" VDS_RC_CONF="$CASE_DIR/etc/rc.conf" \
         timeout 15 "${launch[@]}" < "$TARGET_SCRIPT" > "$CASE_DIR/run.log" 2>&1 || status=$?
     if [[ "$status" != "$expected" ]]; then
         cat "$CASE_DIR/run.log" >&2
@@ -859,6 +860,7 @@ assert_contains "$CASE_DIR/run.log" 'Greeter: +none / ninguno$'
 assert_contains "$CASE_DIR/run.log" '^ +dbus-run-session niri --session$' # How to start it from the console.
 assert_not_contains "$CASE_DIR/run.log" '^ +(dbus-run-session sway|start-umbriel)'
 assert_contains "$CASE_DIR/sessions/niri.desktop" '^Exec=dbus-run-session /usr/bin/niri --session$' # For a greeter added later.
+assert_absent "$CASE_DIR/etc/X11"
 
 new_case sway_with_noctalia
 run_case $'2\n1\n1\ny\nn\ny'
@@ -944,6 +946,9 @@ assert_contains "$CASE_DIR/etc/greetd.toml" "--power-shutdown 'loginctl poweroff
 assert_contains "$CASE_DIR/etc/greetd.toml" '^user = "_greeter"$'
 assert_contains "$CASE_DIR/etc/greetd.toml" '^vt = 7$'
 assert_contains "$CASE_DIR/run.log" 'Log in at tuigreet .*F3'
+assert_absent "$CASE_DIR/etc/X11"
+assert_absent "$CASE_DIR/etc/rc.conf"
+assert_contains "$CASE_DIR/run.log" 'tuigreet usa el teclado de la consola.*KEYMAP=es en .*/rc.conf y reinicia'
 snapshot > "$CASE_DIR/before"
 run_case $'1 2\n\n3\nn\ny'
 snapshot > "$CASE_DIR/after"
@@ -959,10 +964,53 @@ assert_absent "$CASE_DIR/etc/greetd.toml"
 assert_contains "$CASE_DIR/sessions/niri.desktop" '^Exec=dbus-run-session /usr/bin/niri --session$'
 assert_contains "$CASE_DIR/run.log" 'Greeter: +SDDM$'
 assert_contains "$CASE_DIR/run.log" 'Log in at SDDM'
+assert_contains "$CASE_DIR/etc/X11/xorg.conf.d/00-keyboard.conf" '^ +MatchIsKeyboard "on"$'
+assert_contains "$CASE_DIR/etc/X11/xorg.conf.d/00-keyboard.conf" '^ +Option "XkbLayout" "es"$'
+assert_contains "$CASE_DIR/run.log" 'teclado español.*/00-keyboard.conf'
 snapshot > "$CASE_DIR/before"
 run_case $'1\n2\n2\nn\ny'
 snapshot > "$CASE_DIR/after"
 cmp "$CASE_DIR/before" "$CASE_DIR/after" || fail 'SDDM repeat changed files'
+
+# Someone already chose a layout. Xorg ignores case and underscores in option names.
+for kept in 'xorg.conf.d/30-keyboard.conf Option "XkbLayout" "fr"' 'xorg.conf option  "xkb_layout" "fr"'; do
+    file="${kept%% *}"
+    new_case "greeter_keyboard_kept_${file//[^a-z0-9]/_}"
+    mkdir -p "$CASE_DIR/etc/X11/xorg.conf.d"
+    printf 'Section "InputClass"\n\t%s\nEndSection\n' "${kept#* }" > "$CASE_DIR/etc/X11/$file"
+    run_case $'1\n\n2\nn\ny'
+    assert_absent "$CASE_DIR/etc/X11/xorg.conf.d/00-keyboard.conf"
+    assert_contains "$CASE_DIR/etc/X11/$file" '"fr"$'
+    assert_contains "$CASE_DIR/run.log" "se conserva el teclado .*/$file"
+    assert_link "$CASE_DIR/services/sddm" "$CASE_DIR/sv/sddm"
+done
+
+new_case greeter_keyboard_commented_out
+mkdir -p "$CASE_DIR/etc/X11/xorg.conf.d"
+printf '#   Option "XkbLayout" "fr"\n' > "$CASE_DIR/etc/X11/xorg.conf.d/30-keyboard.conf"
+run_case $'1\n\n2\nn\ny'
+assert_contains "$CASE_DIR/etc/X11/xorg.conf.d/00-keyboard.conf" '^ +Option "XkbLayout" "es"$'
+
+new_case greeter_keyboard_other_file
+mkdir -p "$CASE_DIR/etc/X11/xorg.conf.d"
+echo '# mine' > "$CASE_DIR/etc/X11/xorg.conf.d/00-keyboard.conf"
+run_case $'1\n\n2\nn\ny'
+assert_contains "$CASE_DIR/etc/X11/xorg.conf.d/00-keyboard.conf" '^# mine$'
+assert_contains "$CASE_DIR/run.log" 'Preserving existing configuration.*00-keyboard.conf'
+assert_not_contains "$CASE_DIR/run.log" 'teclado español'
+
+# The console keyboard is shared by every console, so it is only explained, and only while it is the US one.
+for keymap in 'KEYMAP=es' 'KEYMAP="la-latin1" # mine' '#KEYMAP=es' 'KEYMAP=us'; do
+    new_case "greeter_console_${keymap//[^a-zA-Z0-9]/_}"
+    printf 'HARDWARECLOCK="UTC"\n%s\n' "$keymap" > "$CASE_DIR/etc/rc.conf"
+    cp "$CASE_DIR/etc/rc.conf" "$CASE_DIR/rc.before"
+    run_case $'1\n\n3\nn\ny'
+    cmp "$CASE_DIR/rc.before" "$CASE_DIR/etc/rc.conf" || fail 'rc.conf changed'
+    case "$keymap" in
+        KEYMAP=es|*latin1*) assert_not_contains "$CASE_DIR/run.log" 'teclado de la consola' ;;
+        *) assert_contains "$CASE_DIR/run.log" 'tuigreet usa el teclado de la consola' ;;
+    esac
+done
 
 new_case greeter_sddm_with_turnstile
 printf 'seatd\nturnstile\n' > "$CASE_DIR/packages"
@@ -986,9 +1034,17 @@ for pkg in noctalia-greeter greetd; do assert_package "$pkg"; done
 assert_no_package noctalia
 assert_contains "$CASE_DIR/etc/greetd.toml" '^command = ".*/noctalia-greeter-session"$'
 assert_contains "$CASE_DIR/noctalia-greeter/greeter.toml" '^\[appearance.wallpaper\]$'
+assert_contains "$CASE_DIR/etc/X11/xorg.conf.d/00-keyboard.conf" '^ +Option "XkbLayout" "es"$' # It reads Xorg's files too.
 assert_absent "$CASE_DIR/home/.config/noctalia"
 assert_not_contains "$CASE_DIR/home/.config/niri/config.kdl" 'noctalia'
 assert_contains "$CASE_DIR/run.log" 'Repositorio: +adds / añade UniversalRepository$'
+
+# The login screen does not run as root, so it must be able to read these files whatever root's umask is.
+new_case greeter_readable_files
+(umask 077; run_case $'1\n\n1\ny\nn\ny')
+for path in etc/X11/xorg.conf.d/00-keyboard.conf sessions/niri.desktop; do assert_contains "$CASE_DIR/$path" .; done
+unreadable="$(find "$CASE_DIR"/{etc/X11,sessions} \( -type d ! -perm -005 -o -type f ! -perm -004 \))"
+[[ -z "$unreadable" ]] || fail "greeter cannot read: $unreadable"
 
 new_case greeter_repo_declined
 run_case $'1\n1\n1\nn\n3\nn\ny'
@@ -1097,6 +1153,9 @@ for greeter in 2 3; do
     cmp "$CASE_DIR/before" "$CASE_DIR/after" || fail 'greeter dry-run modified system'
     [[ ! -s "$CASE_DIR/actions" ]] || fail 'greeter dry-run executed a mutating mock'
     assert_contains "$CASE_DIR/run.log" '^\[dry-run\] xbps-install .*(sddm xorg-minimal|greetd tuigreet)$'
+    if [[ "$greeter" == 2 ]]; then
+        assert_contains "$CASE_DIR/run.log" '^\[dry-run\] write .*/00-keyboard.conf$'
+    fi
 done
 for greeter in 1 3; do
     new_case "dry_greeter_missing_$greeter"

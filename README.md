@@ -74,15 +74,9 @@ If a login manager is already enabled, Enter keeps it. The script does not add a
 
 For the stock Niri and Sway sessions, the script creates `/usr/local/share/wayland-sessions/niri.desktop` and `sway.desktop`, which launch the compositor through `dbus-run-session` and so provide a user D-Bus bus. It does so without a greeter too, in case you add one later. The packaged Umbriel (`start-umbriel`) and Plasma sessions already start their own bus, and tuigreet starts one for every session. Existing local entries and customized launch commands are preserved.
 
-Noctalia Greeter and SDDM use the US keyboard layout unless the system configures another one. This `/etc/X11/xorg.conf.d/00-keyboard.conf` sets Spanish in both; tuigreet uses the console layout, `KEYMAP` in `/etc/rc.conf`:
+With Noctalia Greeter or SDDM, the script also sets the Spanish keyboard, as in the new Niri and Umbriel configurations. It creates `/etc/X11/xorg.conf.d/00-keyboard.conf`, which both greeters and any Xorg session read; for another layout, change `es` in that file. If your Xorg configuration already sets a layout, it is kept and nothing is added. A `[keyboard]` layout in Noctalia Greeter's `greeter.toml` takes precedence.
 
-```text
-Section "InputClass"
-    Identifier "keyboard"
-    MatchIsKeyboard "on"
-    Option "XkbLayout" "es"
-EndSection
-```
+tuigreet uses the console keyboard, `KEYMAP` in `/etc/rc.conf`. The script does not change it, because it is shared by every console; if it is still the US one, the script tells you how to set Spanish: `KEYMAP=es`, which applies at the next boot.
 
 ### Package sources and Noctalia consent
 
@@ -209,7 +203,7 @@ The Niri + Noctalia path was installed in a Void live QEMU VM on 2026-10-04. On 
 
 Umbriel was checked on 2026-12-25, but not on Void: the generated configuration passed `umbriel config validate` (1.1.0), and in a QEMU VM with software rendering the packaged `start-umbriel` launched `pipewire` and Noctalia with a user D-Bus bus, applied the `es` layout and responded to the Kitty, Fuzzel, launcher and quit shortcuts; without Noctalia, the launcher and volume keys called Fuzzel and `wpctl`. Sway + Noctalia was also checked outside Void: headless Sway 1.12 started Noctalia 5.8.0 and hid its own bar. The questions, the summary and the repository setup (key accepted or declined, unreachable repository, cancelled) were checked on a real terminal with real XBPS and local signed test repositories.
 
-The three greeters were checked on 2026-12-25 in a QEMU VM that is not Void, with the files this script generates, Void's PAM files for greetd, and the real greetd 0.10.3, elogind, tuigreet 0.11.2, SDDM 0.21.0 on Xorg and Noctalia Greeter 1.7.3. All three logged in and started a session with a user D-Bus bus: real Sway from tuigreet, and the Niri and Umbriel launch commands with a stand-in for the compositor. tuigreet and SDDM listed the four sessions once each, powering off from tuigreet was authorized without a password, and the Spanish keyboard file shown above worked in both graphical greeters.
+The three greeters were checked on 2026-12-25 in a QEMU VM that is not Void, with the files this script generates, Void's PAM files for greetd, and the real greetd 0.10.3, elogind, tuigreet 0.11.2, SDDM 0.21.0 on Xorg and Noctalia Greeter 1.7.3. All three logged in and started a session with a user D-Bus bus: real Sway from tuigreet, and the Niri and Umbriel launch commands with a stand-in for the compositor. tuigreet and SDDM listed the four sessions once each, powering off from tuigreet was authorized without a password, and the Spanish keyboard file the script creates worked in both graphical greeters, with a password that needs that layout.
 
 Remaining checks include:
 
@@ -307,15 +301,9 @@ Si ya hay un gestor de login activado, Enter lo conserva. El script no añade un
 
 Para las sesiones originales de Niri y Sway, el script crea `/usr/local/share/wayland-sessions/niri.desktop` y `sway.desktop`, que arrancan el compositor con `dbus-run-session` y proporcionan así un bus D-Bus de usuario. También lo hace sin greeter, por si añades uno más tarde. Las sesiones de los paquetes de Umbriel (`start-umbriel`) y Plasma ya inician su propio bus, y tuigreet inicia uno para cada sesión. Se conservan las entradas locales existentes y las órdenes de inicio personalizadas.
 
-Noctalia Greeter y SDDM usan el teclado estadounidense si el sistema no configura otro. Este `/etc/X11/xorg.conf.d/00-keyboard.conf` pone el español en los dos; tuigreet usa el teclado de la consola, `KEYMAP` en `/etc/rc.conf`:
+Con Noctalia Greeter o SDDM, el script pone también el teclado español, como en las configuraciones nuevas de Niri y Umbriel. Crea `/etc/X11/xorg.conf.d/00-keyboard.conf`, que leen los dos greeters y cualquier sesión Xorg; para otro teclado, cambia `es` en ese archivo. Si tu configuración de Xorg ya define un teclado, se conserva y no se añade nada. Un teclado definido en `[keyboard]`, en el `greeter.toml` de Noctalia Greeter, tiene prioridad.
 
-```text
-Section "InputClass"
-    Identifier "keyboard"
-    MatchIsKeyboard "on"
-    Option "XkbLayout" "es"
-EndSection
-```
+tuigreet usa el teclado de la consola, `KEYMAP` en `/etc/rc.conf`. El script no lo cambia, porque es el mismo para todas las consolas; si sigue siendo el estadounidense, te dice cómo poner el español: `KEYMAP=es`, que se aplica al reiniciar.
 
 ### Fuentes y consentimiento para Noctalia
 
@@ -442,7 +430,7 @@ La ruta Niri + Noctalia se instaló en una VM live de Void con QEMU el 2026-10-0
 
 Umbriel se comprobó el 2026-12-25, pero no en Void: la configuración generada pasó `umbriel config validate` (1.1.0) y, en una VM de QEMU con renderizado por software, el `start-umbriel` del paquete lanzó `pipewire` y Noctalia con un bus D-Bus de usuario, aplicó el teclado `es` y respondió a los atajos de Kitty, Fuzzel, lanzador y salir; sin Noctalia, el lanzador y las teclas de volumen llamaron a Fuzzel y `wpctl`. Sway + Noctalia también se comprobó fuera de Void: Sway 1.12, sin pantalla física, arrancó Noctalia 5.8.0 y ocultó su propia barra. Las preguntas, el resumen y la configuración del repositorio (clave aceptada o rechazada, repositorio inaccesible, cancelación) se comprobaron en un terminal real con XBPS real y repositorios locales firmados de prueba.
 
-Los tres greeters se comprobaron el 2026-12-25 en una VM de QEMU que no es Void, con los archivos que genera este script, los archivos PAM de greetd de Void y los programas reales: greetd 0.10.3, elogind, tuigreet 0.11.2, SDDM 0.21.0 sobre Xorg y Noctalia Greeter 1.7.3. Los tres iniciaron sesión con un bus D-Bus de usuario: Sway real desde tuigreet, y las órdenes de inicio de Niri y Umbriel con un sustituto del compositor. tuigreet y SDDM mostraron las cuatro sesiones una sola vez, el apagado desde tuigreet se autorizó sin contraseña y el archivo de teclado español de más arriba funcionó en los dos greeters gráficos.
+Los tres greeters se comprobaron el 2026-12-25 en una VM de QEMU que no es Void, con los archivos que genera este script, los archivos PAM de greetd de Void y los programas reales: greetd 0.10.3, elogind, tuigreet 0.11.2, SDDM 0.21.0 sobre Xorg y Noctalia Greeter 1.7.3. Los tres iniciaron sesión con un bus D-Bus de usuario: Sway real desde tuigreet, y las órdenes de inicio de Niri y Umbriel con un sustituto del compositor. tuigreet y SDDM mostraron las cuatro sesiones una sola vez, el apagado desde tuigreet se autorizó sin contraseña y el archivo de teclado español que crea el script funcionó en los dos greeters gráficos, con una contraseña que necesita ese teclado.
 
 Queda por comprobar:
 

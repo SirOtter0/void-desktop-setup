@@ -10,6 +10,7 @@
 #   sudo ./void-desktop-setup.sh
 
 set -euo pipefail
+umask 022 # The login screen does not run as root and must be able to read the files written here.
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -50,6 +51,8 @@ XBPS_SYSTEM_REPO_DIR="${VDS_XBPS_SYSTEM_REPO_DIR:-/usr/share/xbps.d}"
 GREETD_CONF="${VDS_GREETD_CONF:-/etc/greetd/config.toml}"
 BACKGROUND_DIR="${VDS_BACKGROUND_DIR:-/usr/share/backgrounds}"
 NOCTALIA_GREETER_DIR="${VDS_NOCTALIA_GREETER_DIR:-/var/lib/noctalia-greeter}"
+XORG_CONF_DIR="${VDS_XORG_CONF_DIR:-/etc/X11/xorg.conf.d}"
+RC_CONF="${VDS_RC_CONF:-/etc/rc.conf}"
 
 CURRENT_USER=""
 CURRENT_HOME=""
@@ -1462,6 +1465,37 @@ add_session_bus() {
     log_info "→ ${name^} login session starts with a user D-Bus bus"
 }
 
+# The same layout as the new Niri and Umbriel configurations.
+configure_greeter_keyboard() {
+    local conf="$XORG_CONF_DIR/00-keyboard.conf" existing keymap
+    if [[ "$GREETER" == tuigreet ]]; then
+        # It types with the console keyboard. Changing that one would affect every console.
+        keymap="$(sed -n "s/^[[:space:]]*KEYMAP=[\"']\{0,1\}\([^\"'#[:space:]]*\).*/\1/p" "$RC_CONF" 2>/dev/null | tail -n 1 || true)"
+        if [[ -z "$keymap" || "$keymap" == us ]]; then
+            log_info "→ tuigreet uses the console keyboard, now the US one; for Spanish, set KEYMAP=es in $RC_CONF and reboot"
+            log_info "→ tuigreet usa el teclado de la consola, ahora el estadounidense; para el español, pon KEYMAP=es en $RC_CONF y reinicia"
+        fi
+        return 0
+    fi
+
+    # SDDM's Xorg and Noctalia Greeter read the same files. Xorg ignores case and underscores in option names.
+    existing="$(grep -Eils '^[[:space:]]*option[[:space:]]+"xkb_?layout"' "${XORG_CONF_DIR%.d}" "$XORG_CONF_DIR"/*.conf | head -n 1 || true)"
+    if [[ -n "$existing" ]]; then
+        log_info "→ Keyboard layout preserved / se conserva el teclado de $existing"
+        return 0
+    fi
+    if [[ ! -e "$conf" && ! -L "$conf" ]]; then
+        log_info "→ Spanish keyboard for the login screen / teclado español en la pantalla de inicio de sesión: $conf"
+    fi
+    write_file "$conf" <<'EOF_KEYBOARD'
+Section "InputClass"
+    Identifier "keyboard"
+    MatchIsKeyboard "on"
+    Option "XkbLayout" "es"
+EndSection
+EOF_KEYBOARD
+}
+
 configure_login() {
     log_step "[6/8] Configuring login / Configurando el inicio de sesión..."
     if $WANTS_NOCTALIA || [[ "$GREETER" == noctalia ]]; then
@@ -1477,6 +1511,7 @@ configure_login() {
         tuigreet) configure_greetd ;;
     esac
     if $GREETER_CONFIGURED; then
+        configure_greeter_keyboard
         log_ok "→ $(greeter_name) configured / configurado"
     fi
 
