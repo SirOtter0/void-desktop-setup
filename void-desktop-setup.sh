@@ -459,7 +459,7 @@ detect_gpu() {
         echo ""
         echo "  Select primary GPU / Selecciona GPU principal:"
         echo "  1) Dedicated GPU (NVIDIA/AMD) / GPU dedicada"
-        echo "  2) Integrated GPU (Intel) / GPU integrada"
+        echo "  2) Integrated GPU (Intel/AMD) / GPU integrada"
         echo "  3) Both (hybrid/PRIME) / Ambas (híbrido)"
         echo ""
 
@@ -480,9 +480,13 @@ detect_gpu() {
             2)
                 local gpu_line
                 for gpu_line in "${gpu_lines[@]}"; do
-                    if [[ "${gpu_line,,}" == *"intel"* ]]; then
+                    local gpu_lower="${gpu_line,,}"
+                    if [[ "$gpu_lower" == *"intel"* ]]; then
                         selected_gpu="$gpu_line"
                         break
+                    elif [[ "$gpu_lower" =~ (^|[^a-z])(amd|ati)([^a-z]|$) ]]; then
+                        # Keep the last one: AMD processors list their GPU after the dedicated card.
+                        selected_gpu="$gpu_line"
                     fi
                 done
                 ;;

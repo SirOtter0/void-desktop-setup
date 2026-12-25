@@ -45,7 +45,7 @@ This URL follows the [current Noctalia installation documentation](https://docs.
 
 ### GPU drivers and Vulkan
 
-The script reads VGA, 3D and Display controllers from `lspci -nn` by PCI class, so a sound card or SSD with "3D" in its name is not taken for a GPU. With several GPUs, select the dedicated GPU, Intel, or both. Both installs the detected vendors' driver packages.
+The script reads VGA, 3D and Display controllers from `lspci -nn` by PCI class, so a sound card or SSD with "3D" in its name is not taken for a GPU. With several GPUs, select the dedicated GPU, the integrated GPU (Intel or AMD), or both. Both installs the detected vendors' driver packages.
 
 | GPU | Packages / selection |
 | --- | --- |
@@ -212,7 +212,7 @@ Esta URL sigue la [documentación actual de instalación de Noctalia](https://do
 
 ### Drivers y Vulkan
 
-Se detectan controladores VGA, 3D y Display por su clase PCI con `lspci -nn`, de modo que una tarjeta de sonido o un SSD con "3D" en el nombre no se toma por una GPU. Si hay varias GPU, puedes seleccionar la dedicada, Intel o ambas; ambas instala los drivers de los fabricantes detectados.
+Se detectan controladores VGA, 3D y Display por su clase PCI con `lspci -nn`, de modo que una tarjeta de sonido o un SSD con "3D" en el nombre no se toma por una GPU. Si hay varias GPU, puedes seleccionar la dedicada, la integrada (Intel o AMD) o ambas; ambas instala los drivers de los fabricantes detectados.
 
 | GPU | Paquetes / selección |
 | --- | --- |

@@ -379,6 +379,13 @@ run_case $'1\n3\nn'
 assert_package nvidia580
 assert_no_package mesa-vulkan-intel
 
+# Ryzen processors pair their own GPU with a dedicated card.
+new_case integrated_amd
+GPU_OUTPUT=$'01:00.0 VGA compatible controller [0300]: NVIDIA Corporation AD106 [GeForce RTX 4060 Ti] [10de:2803]\n0e:00.0 VGA compatible controller [0300]: Advanced Micro Devices, Inc. [AMD/ATI] Raphael [1002:164e]'
+run_case $'2\n2\nn'
+assert_package mesa-vulkan-radeon
+assert_no_package nvidia
+
 new_case mixed_nvidia
 GPU_OUTPUT=$'00:02.0 VGA compatible controller: NVIDIA Corporation AD106\n01:00.0 VGA compatible controller: NVIDIA Corporation GP107M'
 run_case $'3\n2\nn'
