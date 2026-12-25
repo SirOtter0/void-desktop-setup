@@ -62,6 +62,8 @@ WANTS_UMBRIEL=false
 # Environment / Entorno
 WANTS_NOCTALIA=false
 WANTS_KDE=false
+# Greeter / Pantalla de inicio de sesión: noctalia, sddm, tuigreet; empty = none / vacío = ninguna
+GREETER=""
 WANTS_NETWORKMANAGER=false
 ADD_REPO=false
 EXISTING_REPO=""
@@ -70,6 +72,8 @@ NETWORK_CONFLICTS=()
 declare -A NETWORK_CONFLICT_TARGETS=()
 NETWORKMANAGER_SELECTED=false
 GREETER_CONFIGURED=false
+GREETER_USER=""
+WALLPAPER=""
 NVIDIA_DRIVER=""
 SESSION_SERVICES=()
 AUDIO_AUTOSTART=true
@@ -340,20 +344,66 @@ has_window_manager() {
     $WANTS_NIRI || $WANTS_SWAY || $WANTS_UMBRIEL
 }
 
-# Drops Noctalia or Umbriel when it cannot be installed; the caller explains why.
-drop_choice() {
-    local -n choice="WANTS_${1^^}"
-    if $choice; then
-        choice=false
-        log_warn "→ $1 skipped / omitido"
+has_desktop() {
+    has_window_manager || $WANTS_KDE
+}
+
+greeter_name() {
+    case "$GREETER" in
+        noctalia) echo "Noctalia Greeter" ;;
+        sddm) echo "SDDM" ;;
+        tuigreet) echo "tuigreet" ;;
+    esac
+}
+
+greeter_service() {
+    if [[ "$GREETER" == sddm ]]; then
+        echo sddm
+    else
+        echo greetd
     fi
 }
 
-# Noctalia and Umbriel only exist in UniversalRepository.
+# Prints an enabled login manager, ignoring the service $1.
+enabled_login_manager() {
+    local svc
+    for svc in emptty gdm greetd lemurs lidm lightdm lxdm ly nodm sddm slim xdm; do
+        if [[ "$svc" != "${1:-}" ]] && service_enabled "$svc"; then
+            echo "$svc"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Noctalia, its greeter and Umbriel only exist in UniversalRepository.
+needs_universal_repository() {
+    $WANTS_NOCTALIA || $WANTS_UMBRIEL || [[ "$GREETER" == noctalia ]]
+}
+
+# Drops a choice that cannot be installed; the caller explains why.
+drop_choice() {
+    if [[ "$1" == "Noctalia Greeter" ]]; then
+        [[ "$GREETER" == noctalia ]] || return 0
+        GREETER=""
+    else
+        local -n choice="WANTS_${1^^}"
+        $choice || return 0
+        choice=false
+    fi
+    log_warn "→ $1 skipped / omitido"
+}
+
+drop_repository_choices() {
+    drop_choice Noctalia
+    drop_choice Umbriel
+    drop_choice "Noctalia Greeter"
+}
+
 ask_repository() {
     ADD_REPO=false
     EXISTING_REPO=""
-    if ! $WANTS_NOCTALIA && ! $WANTS_UMBRIEL; then
+    if ! needs_universal_repository; then
         return 0
     fi
 
@@ -367,8 +417,7 @@ ask_repository() {
         if [[ -f "$conf" ]] && grep -Eq '^[[:space:]]*repository=https://repo\.voiders\.dev(/[^[:space:]#]*)?([[:space:]]*(#.*)?)?$' "$conf"; then
             log_warn "→ Legacy repo.voiders.dev entry found / repositorio antiguo detectado: $conf"
             log_warn "→ Migrate the repository manually before installing Noctalia / migra el repositorio antes de instalar Noctalia"
-            drop_choice Noctalia
-            drop_choice Umbriel
+            drop_repository_choices
             return 0
         fi
         if [[ -f "$conf" ]] && grep -Eq '^[[:space:]]*repository=https://(universalrepo\.pages\.dev|sourceforge\.net/projects/universalrepository/files)/void/?([[:space:]]*(#.*)?)?$' "$conf"; then
@@ -380,25 +429,23 @@ ask_repository() {
     fi
     if [[ -e "$NOCTALIA_REPO_CONF" || -L "$NOCTALIA_REPO_CONF" ]]; then
         log_warn "→ Preserving $NOCTALIA_REPO_CONF; configure the repository manually"
-        drop_choice Noctalia
-        drop_choice Umbriel
+        drop_repository_choices
         return 0
     fi
 
     echo ""
-    log_warn "Noctalia and Umbriel use UniversalRepository (https://universalrepo.pages.dev/void): a third-party repository NOT maintained by Void Linux."
-    log_warn "Noctalia y Umbriel usan UniversalRepository (https://universalrepo.pages.dev/void): repositorio de terceros NO mantenido oficialmente por Void Linux."
+    log_warn "Noctalia, Noctalia Greeter and Umbriel use UniversalRepository (https://universalrepo.pages.dev/void): a third-party repository NOT maintained by Void Linux."
+    log_warn "Noctalia, Noctalia Greeter y Umbriel usan UniversalRepository (https://universalrepo.pages.dev/void): repositorio de terceros NO mantenido oficialmente por Void Linux."
     if ask_yes_no "Add this third-party repository? / ¿Añadir este repositorio de terceros?"; then
         ADD_REPO=true
     else
-        drop_choice Noctalia
-        drop_choice Umbriel
+        drop_repository_choices
     fi
 }
 
 prepare_repository() {
     log_step "[1/8] Preparing repositories / Preparando repositorios..."
-    if ! $WANTS_NOCTALIA && ! $WANTS_UMBRIEL; then
+    if ! needs_universal_repository; then
         log_info "→ No extra repository needed / No hace falta ningún repositorio adicional"
         return 0
     fi
@@ -410,15 +457,17 @@ EOF_REPO
 
     # Goes before any download: XBPS asks here whether to trust a key it does not know yet.
     if run_cmd xbps-install -S <&"$TTY_FD"; then
-        if $WANTS_NOCTALIA && ! packages_available noctalia noctalia-greeter; then
+        if $WANTS_NOCTALIA && ! packages_available noctalia; then
             drop_choice Noctalia
         fi
         if $WANTS_UMBRIEL && ! packages_available umbriel xdg-desktop-portal-umbriel; then
             drop_choice Umbriel
         fi
+        if [[ "$GREETER" == noctalia ]] && ! packages_available noctalia-greeter; then
+            drop_choice "Noctalia Greeter"
+        fi
     elif $ADD_REPO; then
-        drop_choice Noctalia
-        drop_choice Umbriel
+        drop_repository_choices
     else
         log_error "→ XBPS cannot use $EXISTING_REPO; every install fails until its key is accepted or that file is removed"
         log_error "→ XBPS no puede usar $EXISTING_REPO; toda instalación fallará hasta aceptar su clave o eliminar ese archivo"
@@ -429,12 +478,12 @@ EOF_REPO
         drop_choice Noctalia
     fi
 
-    if $ADD_REPO && ! $WANTS_NOCTALIA && ! $WANTS_UMBRIEL; then
+    if $ADD_REPO && ! needs_universal_repository; then
         # Leaving it configured with a declined key would block every later install.
         run_cmd rm -- "$NOCTALIA_REPO_CONF"
         log_warn "→ UniversalRepository not usable; $NOCTALIA_REPO_CONF removed / no utilizable; archivo eliminado"
     fi
-    if ! has_window_manager && ! $WANTS_KDE; then
+    if ! has_desktop; then
         log_error "Error: Umbriel was the only window manager selected; nothing left to install"
         log_error "Error: Umbriel era el único gestor de ventanas elegido; no queda nada que instalar"
         exit 1
@@ -693,8 +742,47 @@ EOF_INTEL_MODERN
     install_packages mesa-dri vulkan-loader
 }
 
+# Two login managers would fight over the screen, so this question takes a single answer.
+ask_greeter() {
+    local active other
+    echo ""
+    log_step "Greeter / Pantalla de inicio de sesión"
+    echo "  1) Noctalia Greeter (UniversalRepository)"
+    echo "  2) SDDM"
+    echo "     Graphical, KDE's usual one; also installs Xorg, which it needs"
+    echo "     Gráfico, el habitual de KDE; instala también Xorg, que necesita"
+    echo "  3) tuigreet"
+    echo "     Text mode, the lightest / En modo texto, el más ligero"
+    if active="$(enabled_login_manager)"; then
+        echo "  Only one number / Un solo número; Enter = keep $active / conservar $active"
+    else
+        echo "  Only one number; Enter = none, you log in on the console"
+        echo "  Un solo número; Enter = ninguno, inicias sesión en la consola"
+    fi
+
+    while true; do
+        ask_numbers 3
+        if [[ ${#CHOICES[@]} -gt 1 ]]; then
+            log_warn "  Choose only one / Elige solo uno"
+            continue
+        fi
+        case "${CHOICES[0]:-}" in
+            1) GREETER=noctalia ;;
+            2) GREETER=sddm ;;
+            3) GREETER=tuigreet ;;
+            *) GREETER=""; return 0 ;;
+        esac
+        # Never disabled from here: stopping it would end the session it started.
+        other="$(enabled_login_manager "$(greeter_service)")" || return 0
+        log_warn "  $other is already enabled and only one can run. Enter keeps it; to change it,"
+        log_warn "  run \"sudo rm $SERVICE_DIR/$other\" on a text console first."
+        log_warn "  $other ya está activado y solo puede haber uno. Enter lo conserva; para"
+        log_warn "  cambiarlo, ejecuta antes \"sudo rm $SERVICE_DIR/$other\" en una consola de texto."
+    done
+}
+
 ask_desktops() {
-    local option
+    local option greeter
     while true; do
         WANTS_NIRI=false
         WANTS_SWAY=false
@@ -743,13 +831,21 @@ ask_desktops() {
             log_warn "→ Noctalia needs a window manager; choose again / Noctalia necesita un gestor de ventanas; elige otra vez"
             continue
         fi
-        if ! has_window_manager && ! $WANTS_KDE; then
+        if ! has_desktop; then
             log_warn "→ Nothing selected; choose again / No has elegido nada; elige otra vez"
             continue
         fi
 
-        ask_repository
-        if has_window_manager || $WANTS_KDE; then
+        while true; do
+            ask_greeter
+            greeter="$GREETER"
+            ask_repository
+            if [[ "$GREETER" == "$greeter" ]] || ! has_desktop; then
+                break
+            fi
+            log_warn "→ Choose another greeter / Elige otro greeter"
+        done
+        if has_desktop; then
             return 0
         fi
         log_warn "→ Nothing left to install without that repository; choose again"
@@ -781,6 +877,12 @@ confirm_installation() {
     if $WANTS_NOCTALIA; then environment+=(Noctalia); fi
     if $WANTS_KDE; then environment+=("KDE Plasma"); fi
 
+    local greeter active
+    greeter="$(greeter_name)"
+    if [[ -z "$greeter" ]] && active="$(enabled_login_manager)"; then
+        greeter="unchanged / sin cambios ($active)"
+    fi
+
     local repository="unchanged / sin cambios" network="unchanged / sin cambios"
     if $ADD_REPO; then
         repository="adds / añade UniversalRepository"
@@ -798,6 +900,7 @@ confirm_installation() {
         "GPU:" "${gpu:-not detected, basic Mesa drivers / no detectada, Mesa básico}" \
         "Window managers / Gestores de ventanas:" "$(join_names "${window_managers[@]}")" \
         "Environment / Entorno:" "$(join_names "${environment[@]}")" \
+        "Greeter:" "${greeter:-none / ninguno}" \
         "Repository / Repositorio:" "$repository" \
         "Network / Red:" "$network"
     echo ""
@@ -829,7 +932,7 @@ install_desktops() {
 
     if $WANTS_NOCTALIA; then
         log_ok "→ Installing Noctalia"
-        install_packages greetd noctalia noctalia-greeter
+        install_packages noctalia
     fi
 
     if $WANTS_KDE; then
@@ -837,10 +940,14 @@ install_desktops() {
         install_packages kde-plasma
     fi
 
-    if ! $WANTS_NOCTALIA; then
-        log_info "ℹ️  Noctalia Greeter is configured only when Noctalia is selected."
-        log_info "ℹ️  Noctalia Greeter se configura solo cuando se selecciona Noctalia."
+    if [[ -n "$GREETER" ]]; then
+        log_ok "→ Installing $(greeter_name)"
     fi
+    case "$GREETER" in
+        noctalia) install_packages greetd noctalia-greeter ;;
+        sddm) install_packages sddm xorg-minimal ;; # It draws its screen with Xorg.
+        tuigreet) install_packages greetd tuigreet ;;
+    esac
 }
 
 turnstile_rundir_disabled() {
@@ -869,7 +976,8 @@ configure_session_management() {
     log_info "→ Session state: elogind installed=$elogind_installed, elogind enabled=$elogind_enabled, seatd enabled=$seatd_enabled, turnstiled enabled=$turnstile_enabled"
 
     # turnstile can coexist with elogind, but only one should manage the rundir.
-    if $turnstile_enabled && { $elogind_enabled || $WANTS_KDE; }; then
+    # SDDM's service starts elogind if it is installed, even when it is not enabled.
+    if $turnstile_enabled && { $elogind_enabled || $WANTS_KDE || { $elogind_installed && [[ "$GREETER" == sddm ]]; }; }; then
         if turnstile_rundir_disabled; then
             log_info "→ turnstile manage_rundir=no confirmed in $TURNSTILE_CONF; configuration preserved"
         else
@@ -1064,7 +1172,7 @@ enable_core_services() {
     local services=(dbus "${SESSION_SERVICES[@]}" bluetoothd)
 
     if $GREETER_CONFIGURED; then
-        services+=(greetd)
+        services+=("$(greeter_service)")
     fi
 
     # Audio daemons belong to the user session, never global runit services.
@@ -1100,10 +1208,10 @@ is_stock_greetd_config() {
     ' "$GREETD_CONF"
 }
 
-greetd_uses_noctalia() {
-    local session_bin="$1" greeter_user="$2"
+# Prints the command greetd starts, if it runs as the user $1.
+greetd_command() {
     [[ -f "$GREETD_CONF" && ! -L "$GREETD_CONF" ]] || return 1
-    awk -v expected_command="$session_bin" -v expected_user="$greeter_user" '
+    awk -v expected_user="$1" '
         /^[[:space:]]*\[/ { section = $0; next }
         section ~ /^[[:space:]]*\[default_session\]/ && /^[[:space:]]*(command|user)[[:space:]]*=/ {
             key = $0; sub(/[[:space:]]*=.*/, "", key); gsub(/[[:space:]]/, "", key)
@@ -1111,8 +1219,87 @@ greetd_uses_noctalia() {
             if (key == "command") { command = value; command_count++ }
             if (key == "user") { user = value; user_count++ }
         }
-        END { exit !(command_count == 1 && user_count == 1 && command == expected_command && user == expected_user) }
+        END {
+            if (command_count != 1 || user_count != 1 || user != expected_user) exit 1
+            print command
+        }
     ' "$GREETD_CONF"
+}
+
+# What this script tells greetd to run for each greeter.
+greeter_command() {
+    case "$1" in
+        noctalia)
+            command -v noctalia-greeter-session || echo /usr/bin/noctalia-greeter-session
+            ;;
+        tuigreet)
+            # tuigreet lists a session once per directory, so it only gets the packaged ones,
+            # and it starts their D-Bus bus itself. Its default "shutdown" needs root.
+            echo "/usr/bin/tuigreet --time --remember --remember-user-session --asterisks --sessions $SYSTEM_WAYLAND_SESSIONS_DIR --session-wrapper dbus-run-session --power-shutdown 'loginctl poweroff' --power-reboot 'loginctl reboot'"
+            ;;
+    esac
+}
+
+# Makes greetd start the chosen greeter, without replacing anything written by hand.
+configure_greetd() {
+    local wanted current current_program program vt content=""
+    local backup="${GREETD_CONF}.void-desktop-setup.bak"
+    wanted="$(greeter_command "$GREETER")"
+    program="${wanted%% *}"
+
+    # The greetd package creates _greeter.
+    if $DRY_RUN || getent passwd _greeter >/dev/null 2>&1; then
+        GREETER_USER=_greeter
+    elif getent passwd greeter >/dev/null 2>&1; then
+        GREETER_USER=greeter
+    else
+        log_warn "→ No greetd session user found; configure $(greeter_name) manually"
+        return 0
+    fi
+
+    # Keep an existing vt. The default is Void's: agetty already owns tty1-6.
+    vt="$(awk -F'[=#]' '/^[[:space:]]*vt[[:space:]]*=/ { gsub(/[[:space:]]/, "", $2); print $2; exit }' "$GREETD_CONF" 2>/dev/null || true)"
+    vt="${vt:-7}"
+
+    current="$(greetd_command "$GREETER_USER" || true)"
+    current_program="${current%% *}"
+    if [[ "${current_program##*/}" == "${program##*/}" ]]; then
+        log_info "→ greetd already starts $(greeter_name); configuration preserved / greetd ya lo arranca; se conserva la configuración"
+    elif is_stock_greetd_config || [[ ! -e "$GREETD_CONF" && ! -L "$GREETD_CONF" ]]; then
+        if [[ -e "$GREETD_CONF" ]]; then
+            if [[ -e "$backup" || -L "$backup" ]]; then
+                log_warn "→ Existing greetd backup $backup; preserving $GREETD_CONF for manual review"
+                return 0
+            fi
+            run_cmd cp -p -- "$GREETD_CONF" "$backup"
+        fi
+        content="$(printf '[terminal]\nvt = %s\n\n[default_session]\ncommand = "%s"\nuser = "%s"' "$vt" "$wanted" "$GREETER_USER")"
+    elif [[ "$current" == "$(greeter_command noctalia)" || "$current" == "$(greeter_command tuigreet)" ]]; then
+        # An earlier run chose the other greeter: only its command changes.
+        content="$(awk -v wanted="$wanted" '
+            /^[[:space:]]*\[/ { section = $0 }
+            section ~ /^[[:space:]]*\[default_session\]/ && /^[[:space:]]*command[[:space:]]*=/ { print "command = \"" wanted "\""; next }
+            { print }
+        ' "$GREETD_CONF")"
+    else
+        log_warn "→ Existing greetd configuration preserved; point its default session at $program (user $GREETER_USER) manually"
+        return 0
+    fi
+
+    if [[ -n "$content" ]]; then
+        if $DRY_RUN; then
+            echo "[dry-run] write $GREETD_CONF"
+        else
+            make_parent_dir "$GREETD_CONF"
+            printf '%s\n' "$content" > "$GREETD_CONF"
+        fi
+    fi
+
+    if service_enabled "agetty-tty$vt"; then
+        log_warn "→ greetd shares tty$vt with agetty-tty$vt; set vt = 7 in $GREETD_CONF or disable agetty-tty$vt"
+        log_warn "→ greetd comparte tty$vt con agetty-tty$vt; pon vt = 7 en $GREETD_CONF o desactiva agetty-tty$vt"
+    fi
+    GREETER_CONFIGURED=true
 }
 
 configure_noctalia_wallpaper() {
@@ -1156,24 +1343,8 @@ is_setup_greeter_config() {
     ' "$target"
 }
 
-enabled_display_manager() {
-    local svc
-    for svc in emptty gdm lemurs lidm lightdm lxdm ly nodm sddm slim xdm; do
-        if service_enabled "$svc"; then
-            echo "$svc"
-            return 0
-        fi
-    done
-    return 1
-}
-
-configure_noctalia_assets() {
-    if ! $WANTS_NOCTALIA; then
-        return 0
-    fi
-
-    log_step "[6/8] Configuring Noctalia assets / Configurando recursos de Noctalia..."
-
+# Noctalia and its greeter share the bundled wallpaper.
+install_wallpaper() {
     local wallpaper_path="$BACKGROUND_DIR/void-desktop-setup-default.jpg"
     if [[ -f "$SCRIPT_DIR/void-desktop-setup-default.jpg" ]]; then
         if [[ -e "$wallpaper_path" || -L "$wallpaper_path" ]]; then
@@ -1188,73 +1359,24 @@ configure_noctalia_assets() {
         log_warn "→ Local wallpaper not found; skipping copy / wallpaper local no encontrado"
     fi
 
-    local wallpaper_available=false
     if [[ -f "$wallpaper_path" ]] || { $DRY_RUN && [[ -f "$SCRIPT_DIR/void-desktop-setup-default.jpg" ]]; }; then
-        wallpaper_available=true
-        configure_noctalia_wallpaper "$wallpaper_path"
+        WALLPAPER="$wallpaper_path"
     fi
+}
 
-    local display_manager
-    if display_manager="$(enabled_display_manager)"; then
-        log_warn "→ $display_manager is already enabled; Noctalia Greeter not configured. Disable $display_manager and rerun to use it"
-        log_warn "→ $display_manager ya está activado; no se configura Noctalia Greeter. Desactívalo y vuelve a ejecutar para usarlo"
-        return 0
-    fi
-
-    if ! have_cmd noctalia-greeter-session; then
+configure_noctalia_greeter() {
+    if ! $DRY_RUN && ! have_cmd noctalia-greeter-session; then
         log_warn "→ noctalia-greeter-session not found; greetd integration skipped"
         return 0
     fi
-
-    local session_bin greeter_user
-    session_bin="$(command -v noctalia-greeter-session)"
-    if getent passwd _greeter >/dev/null 2>&1; then
-        greeter_user=_greeter
-    elif getent passwd greeter >/dev/null 2>&1; then
-        greeter_user=greeter
-    else
-        log_warn "→ No greetd session user found; configure Noctalia Greeter manually"
+    configure_greetd
+    if ! $GREETER_CONFIGURED; then
         return 0
-    fi
-
-    # Keep an existing vt. The default is Void's: agetty already owns tty1-6.
-    local vt
-    vt="$(awk -F'[=#]' '/^[[:space:]]*vt[[:space:]]*=/ { gsub(/[[:space:]]/, "", $2); print $2; exit }' "$GREETD_CONF" 2>/dev/null || true)"
-    vt="${vt:-7}"
-
-    if is_stock_greetd_config; then
-        local backup="${GREETD_CONF}.void-desktop-setup.bak"
-        if [[ -e "$backup" || -L "$backup" ]]; then
-            log_warn "→ Existing greetd backup $backup; preserving $GREETD_CONF for manual review"
-            return 0
-        fi
-        run_cmd cp -p -- "$GREETD_CONF" "$backup"
-        if ! $DRY_RUN; then
-            # The packaged agreety default is the only existing file we migrate.
-            printf '[terminal]\nvt = %s\n\n[default_session]\ncommand = "%s"\nuser = "%s"\n' "$vt" "$session_bin" "$greeter_user" > "$GREETD_CONF"
-        else
-            echo "[dry-run] replace packaged greetd default: $GREETD_CONF"
-        fi
-    elif [[ ! -e "$GREETD_CONF" && ! -L "$GREETD_CONF" ]]; then
-        if ! $DRY_RUN; then
-            make_parent_dir "$GREETD_CONF"
-            printf '[terminal]\nvt = %s\n\n[default_session]\ncommand = "%s"\nuser = "%s"\n' "$vt" "$session_bin" "$greeter_user" > "$GREETD_CONF"
-        else
-            echo "[dry-run] write $GREETD_CONF"
-        fi
-    elif ! greetd_uses_noctalia "$session_bin" "$greeter_user"; then
-        log_warn "→ Existing greetd configuration preserved; point its default session at $session_bin (user $greeter_user) manually"
-        return 0
-    fi
-
-    if service_enabled "agetty-tty$vt"; then
-        log_warn "→ greetd shares tty$vt with agetty-tty$vt; set vt = 7 in $GREETD_CONF or disable agetty-tty$vt"
-        log_warn "→ greetd comparte tty$vt con agetty-tty$vt; pon vt = 7 en $GREETD_CONF o desactiva agetty-tty$vt"
     fi
 
     if [[ ! -d "$NOCTALIA_GREETER_DIR" ]]; then
         run_cmd mkdir -p "$NOCTALIA_GREETER_DIR"
-        run_cmd chown "$greeter_user:" "$NOCTALIA_GREETER_DIR"
+        run_cmd chown "$GREETER_USER:" "$NOCTALIA_GREETER_DIR"
         run_cmd chmod 0750 "$NOCTALIA_GREETER_DIR"
     fi
     local greeter_config="$NOCTALIA_GREETER_DIR/greeter.toml"
@@ -1299,8 +1421,8 @@ hover = "#9BFECE"
 on_hover = "#0e0e43"
 EOF_GREETER
         )"
-        if $wallpaper_available; then
-            local escaped_path="${wallpaper_path//\\/\\\\}"
+        if [[ -n "$WALLPAPER" ]]; then
+            local escaped_path="${WALLPAPER//\\/\\\\}"
             escaped_path="${escaped_path//\"/\\\"}"
             greeter_content+=$'\n\n[appearance.wallpaper]\n'
             greeter_content+="path = \"$escaped_path\""$'\nfill_mode = "crop"'
@@ -1310,12 +1432,9 @@ EOF_GREETER
         else
             printf '%s\n' "$greeter_content" > "$greeter_config"
         fi
-        run_cmd chown "$greeter_user:" "$greeter_config"
+        run_cmd chown "$GREETER_USER:" "$greeter_config"
         run_cmd chmod 0640 "$greeter_config"
     fi
-
-    GREETER_CONFIGURED=true
-    log_ok "→ Noctalia Greeter greetd session configured / sesión greetd configurada"
 }
 
 # A user bus is not created by elogind or greetd's system service. Umbriel and
@@ -1326,6 +1445,10 @@ add_session_bus() {
     local local_entry="$WAYLAND_SESSIONS_DIR/$name.desktop"
     if [[ -e "$local_entry" || -L "$local_entry" ]]; then
         log_info "→ Existing local ${name^} session preserved: $local_entry"
+        return 0
+    fi
+    if $DRY_RUN && [[ ! -e "$packaged" && ! -L "$packaged" ]]; then
+        echo "[dry-run] write $local_entry" # Its package is not installed yet.
         return 0
     fi
     # Override only the stock command, retaining all other desktop entry fields.
@@ -1339,11 +1462,25 @@ add_session_bus() {
     log_info "→ ${name^} login session starts with a user D-Bus bus"
 }
 
-configure_greeter_sessions() {
-    # The greeter may come from an earlier run that did not select this compositor.
-    if ! $WANTS_NOCTALIA && ! xbps-query -p pkgver noctalia-greeter >/dev/null 2>&1; then
-        return 0
+configure_login() {
+    log_step "[6/8] Configuring login / Configurando el inicio de sesión..."
+    if $WANTS_NOCTALIA || [[ "$GREETER" == noctalia ]]; then
+        install_wallpaper
     fi
+    if $WANTS_NOCTALIA && [[ -n "$WALLPAPER" ]]; then
+        configure_noctalia_wallpaper "$WALLPAPER"
+    fi
+
+    case "$GREETER" in
+        noctalia) configure_noctalia_greeter ;;
+        sddm) GREETER_CONFIGURED=true ;; # Its default settings already list every session.
+        tuigreet) configure_greetd ;;
+    esac
+    if $GREETER_CONFIGURED; then
+        log_ok "→ $(greeter_name) configured / configurado"
+    fi
+
+    # Also without a greeter, so that one added later starts these sessions correctly.
     if $WANTS_NIRI; then
         add_session_bus niri "niri --session"
     fi
@@ -1528,11 +1665,11 @@ print_summary() {
         echo "  ✓ KDE Plasma selected / KDE Plasma seleccionado"
     fi
 
-    if $WANTS_NOCTALIA && $GREETER_CONFIGURED; then
-        echo "  ✓ Noctalia Greeter configured / Noctalia Greeter configurado"
-    elif $WANTS_NOCTALIA; then
-        echo "  ⚠ Noctalia selected but greeter integration requires manual validation"
-        echo "  ⚠ Noctalia seleccionado pero la integración de greeter requiere validación manual"
+    if $GREETER_CONFIGURED; then
+        echo "  ✓ $(greeter_name) configured / configurado"
+    elif [[ -n "$GREETER" ]]; then
+        echo "  ⚠ $(greeter_name) is installed but not active; review the warnings above"
+        echo "  ⚠ $(greeter_name) está instalado pero no activo; revisa los avisos anteriores"
     fi
 
     if [[ -n "$NVIDIA_DRIVER" && "$NVIDIA_DRIVER" != nvidia390 ]]; then
@@ -1556,13 +1693,23 @@ print_summary() {
     echo "  1. Reboot: sudo reboot"
 
     echo "  Audio: wpctl status; pactl info (pulseaudio-utils). Review warnings about preserved configurations."
-    echo "  TTY sessions: dbus-run-session niri --session; dbus-run-session sway; start-umbriel (XDG_RUNTIME_DIR required)."
+    local login key=""
     if $GREETER_CONFIGURED; then
-        echo "  2. Login at Noctalia Greeter / Inicia sesión en Noctalia Greeter"
-        echo "  3. Validate session entries manually / Valida sesiones manualmente"
+        login="$(greeter_name)"
+        if [[ "$GREETER" == tuigreet ]]; then key=" (F3)"; fi
     else
-        echo "  2. Start your selected desktop session from your preferred login manager"
-        echo "  2. Inicia tu sesión de escritorio seleccionada desde tu gestor de login"
+        login="$(enabled_login_manager || true)"
+    fi
+    if [[ -n "$login" ]]; then
+        echo "  2. Log in at $login and choose the session$key"
+        echo "     Inicia sesión en $login y elige la sesión$key"
+    else
+        echo "  2. Log in on the console and start a session with:"
+        echo "     Inicia sesión en la consola y arranca una sesión con:"
+        if $WANTS_NIRI; then echo "       dbus-run-session niri --session"; fi
+        if $WANTS_SWAY; then echo "       dbus-run-session sway"; fi
+        if $WANTS_UMBRIEL; then echo "       start-umbriel"; fi
+        if $WANTS_KDE; then echo "       dbus-run-session startplasma-wayland"; fi
     fi
 
     echo ""
@@ -1587,8 +1734,7 @@ main() {
     install_desktops
     install_essentials
     configure_network
-    configure_noctalia_assets
-    configure_greeter_sessions
+    configure_login
     enable_core_services
     configure_shell_files
     print_summary
