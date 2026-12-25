@@ -39,15 +39,17 @@ new_case() {
     FAIL_SV=0
     FAIL_SV_SVC=""
     FAIL_NM_LINK=0
-    # ok, unreachable or key-rejected. XBPS treats the last two very differently:
+    # ok, unreachable or unapproved. XBPS treats the last two very differently:
     # `-S` succeeds without a reachable repository, but its packages do not exist;
-    # a declined key makes every later sync fail while the repository is configured.
+    # an unapproved key is asked for on stdin, even with -y, and every sync fails
+    # until it is accepted.
     UNIVERSAL_REPO=ok
     cat > "$CASE_DIR/bin/xbps-install" <<'EOS'
 #!/usr/bin/env bash
 printf 'xbps-install %s\n' "$*" >> "$MOCK_ROOT/actions"
-if [[ "$MOCK_UNIVERSAL_REPO" == key-rejected ]] && grep -qs '^repository=.*universalrepo' "$MOCK_ROOT"/{etc,system-repos}/*.conf; then
-    exit 1
+if [[ "$MOCK_UNIVERSAL_REPO" == unapproved && ! -e "$MOCK_ROOT/key-approved" ]] && grep -qs '^repository=.*universalrepo' "$MOCK_ROOT"/{etc,system-repos}/*.conf; then
+    read -r answer && [[ -z "$answer" || "$answer" == [yY]* ]] || exit 1
+    touch "$MOCK_ROOT/key-approved"
 fi
 for pkg in "$@"; do
     [[ "$pkg" == -* ]] && continue
@@ -65,7 +67,7 @@ if [[ "$1" == -R ]]; then
     [[ "$pkg" != "${MOCK_UNAVAILABLE_PACKAGE:-}" ]] || exit 2
     case "$pkg" in
         noctalia|noctalia-greeter)
-            [[ "$MOCK_UNIVERSAL_REPO" == ok ]] && grep -qs '^repository=.*universalrepo' "$MOCK_ROOT"/{etc,system-repos}/*.conf || exit 2
+            [[ "$MOCK_UNIVERSAL_REPO" != unreachable ]] && grep -qs '^repository=.*universalrepo' "$MOCK_ROOT"/{etc,system-repos}/*.conf || exit 2
             ;;
     esac
 else
@@ -687,9 +689,15 @@ snapshot > "$CASE_DIR/after"
 cmp "$CASE_DIR/before" "$CASE_DIR/after" || fail 'offline repeat changed files'
 assert_contains "$CASE_DIR/run.log" 'Noctalia Greeter configured'
 
+new_case noctalia_key_accepted
+UNIVERSAL_REPO=unapproved
+run_case $'1\ny\ny\nn'
+assert_package noctalia
+assert_contains "$CASE_DIR/etc/universalrepository.conf" '^repository=https://universalrepo.pages.dev/void$'
+
 new_case noctalia_key_rejected
-UNIVERSAL_REPO=key-rejected
-run_case $'1\ny\nn'
+UNIVERSAL_REPO=unapproved
+run_case $'1\ny\nn\nn'
 assert_absent "$CASE_DIR/etc/universalrepository.conf"
 assert_package niri
 assert_package kitty
@@ -698,13 +706,20 @@ assert_absent "$CASE_DIR/services/greetd"
 
 # An earlier version stopped here and left its repository behind, which blocks XBPS.
 new_case noctalia_existing_repo_key_rejected
-UNIVERSAL_REPO=key-rejected
+UNIVERSAL_REPO=unapproved
 printf '%s\n' mesa-dri vulkan-loader mesa-vulkan-intel intel-video-accel linux-firmware-intel libvdpau-va-gl intel-media-driver elogind wireplumber-elogind niri > "$CASE_DIR/packages"
 printf 'repository=https://universalrepo.pages.dev/void\n' > "$CASE_DIR/etc/other.conf"
-run_case $'1\nn' apply 1
+run_case $'1\nn\nn' apply 1
 assert_no_package noctalia
 assert_contains "$CASE_DIR/etc/other.conf" '^repository=https://universalrepo.pages.dev/void$'
 assert_contains "$CASE_DIR/run.log" 'XBPS cannot use .*/other.conf'
+
+# The first install already asks for a pending key; stdin may be the piped script.
+new_case noctalia_existing_repo_key_accepted
+UNIVERSAL_REPO=unapproved
+printf 'repository=https://universalrepo.pages.dev/void\n' > "$CASE_DIR/etc/other.conf"
+run_case $'y\n1\nn'
+assert_package noctalia
 
 new_case noctalia_both_repos
 printf 'repository=https://universalrepo.pages.dev/void\n' > "$CASE_DIR/etc/aaa.conf"

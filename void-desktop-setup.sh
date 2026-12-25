@@ -216,7 +216,8 @@ install_packages() {
     fi
 
     INSTALLED_LOG+=("${filtered[*]}")
-    run_cmd xbps-install -S -y "${filtered[@]}"
+    # XBPS asks about unapproved repository keys even with -y, and stdin may be this script.
+    run_cmd xbps-install -S -y "${filtered[@]}" <&"$TTY_FD"
 }
 
 # `xbps-install -S` succeeds even if a repository is unreachable or lacks this
@@ -320,7 +321,7 @@ configure_noctalia_repo() {
     done
     if [[ -n "$existing_repo" ]]; then
         log_info "→ UniversalRepository already configured / ya configurado: $existing_repo"
-        # Let XBPS request key approval on the tty before package installs use -y.
+        # Settle a pending key approval before deciding whether Noctalia can be installed.
         if ! run_cmd xbps-install -S <&"$TTY_FD"; then
             log_error "→ XBPS cannot use $existing_repo; every install fails until its key is accepted or that file is removed"
             log_error "→ XBPS no puede usar $existing_repo; toda instalación fallará hasta aceptar su clave o eliminar ese archivo"
@@ -533,7 +534,7 @@ install_nvidia_driver() {
     done
 
     install_packages void-repo-nonfree
-    run_cmd xbps-install -S
+    run_cmd xbps-install -S <&"$TTY_FD"
     if ! $DRY_RUN && ! xbps-query -R -p pkgver "$branch" >/dev/null 2>&1; then
         log_warn "→ $branch unavailable for this architecture/libc/repository; using Mesa/Nouveau. Review NVIDIA blacklists manually."
         install_packages mesa-dri vulkan-loader
