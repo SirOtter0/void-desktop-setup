@@ -82,11 +82,39 @@ One answer sets the keyboard everywhere you type:
 
 Enter takes the keyboard the console already uses. If none is set, or it is the US one, the script's language decides: Spanish (Spain) or English (US).
 
-What you already had is kept: existing desktop configurations, a layout set in other Xorg files, and a console keymap that is not one of these keyboards. The script says what it keeps and, except for Xorg, which line sets the keyboard you chose. If your keyboard is not in the list, choose the closest one and then change the layout in those files. To change it later, run the script again: it updates the login screen and the console.
+What you already had is kept: existing desktop configurations, a layout set in other Xorg files, and a console keymap that is not one of these keyboards. The script says what it keeps and, except for Xorg, which line sets the keyboard you chose. If your keyboard is not in the list, choose the closest one and then change the layout in those files and, in Niri, the [shortcuts](#niri-shortcuts) with symbols. To change it later, run the script again: it updates the login screen and the console.
 
 A `[keyboard]` layout in Noctalia Greeter's `greeter.toml` takes precedence over the Xorg file. SDDM shows `us` until you press a key, even though it already uses the keyboard you chose.
 
 With another keyboard, the symbols in your password may be on other keys. That includes the passphrase of an encrypted disk if you use mkinitcpio with its `keymap` hook, which reads `KEYMAP` from `/etc/rc.conf` when it generates the initramfs. dracut, Void's default, does not read that file.
+
+### Niri shortcuts
+
+New Niri configurations have the shortcuts of [Niri's default one](https://niri-wm.github.io/niri/Getting-Started.html#main-default-hotkeys), written for the keyboard you choose. The ones whose program the script does not install, such as the screen locker, are left out. `Mod` is the Super (Windows) key. These are the main ones:
+
+| Shortcut | What it does |
+| --- | --- |
+| `Mod+?` | Shows the list of main shortcuts |
+| `Mod+Return` | Opens the terminal (Kitty) |
+| `Mod+D` or `Mod+Shift+E` | Opens the launcher (Fuzzel) |
+| `Mod+Q` | Closes the window |
+| `Mod` + arrows | Goes to another window; with `Ctrl` as well, moves the window |
+| `Mod+1` to `Mod+9`, `Mod+Page Up`, `Mod+Page Down` | Goes to another workspace; with `Ctrl` as well, takes the window there |
+| `Mod+O` | Shows all windows and workspaces |
+| `Mod+[`, `Mod+]` | Puts the window in the column on that side, or takes it out of the one it shares |
+| `Mod+-`, `Mod++`, `Mod+R` | Changes the width |
+| `Mod+F`, `Mod+Shift+F` | Full width, full screen |
+| `Mod+V` | Makes the window float, or puts it back |
+| `Print` | Takes a screenshot |
+| `Ctrl+Alt+Delete` | Leaves Niri, after confirming with Enter |
+
+Type the symbols as usual on your keyboard: on a Spanish one, `Mod+[` is `Mod`, `AltGr` and the key to the right of P. Niri's list calls AltGr `Mod5`. On a French keyboard, the numbers do not need Shift, and `Mod+)` replaces `Mod+-`, which shares its key with the 6.
+
+In Niri's default configuration, `Mod+Shift+E` also leaves Niri. Here it opens the launcher, as in the Umbriel configuration.
+
+With Noctalia, the volume, microphone, media and brightness keys go through it. Without it, the volume and microphone keys use `wpctl`, and the media and brightness keys do nothing.
+
+An existing configuration is kept. If it has no shortcuts to move between windows, like the ones written by earlier versions, the script shows a command that renames it: run that command and then the script again.
 
 ### Greeter
 
@@ -210,7 +238,7 @@ Other global services enabled when present are `dbus`, `bluetoothd`, `seatd` and
 
 Existing files, custom symlinks (including dangling links), wallpapers and service entries are preserved. The keyboard question changes only two files that may already exist: `/etc/rc.conf`, where it sets `KEYMAP`, and `00-keyboard.conf`, if the script wrote it. In Plasma, the link that earlier versions created to start [PipeWire](#pipewire-and-bluetooth) is replaced by a file that uses the launcher. Identical files and expected symlinks are reused. New user configuration directories/files belong to the desktop user; existing trees are not recursively chowned. Installed packages are skipped. One backed-up migration is greetd's recognized, unmodified `agreety --cmd /bin/sh` default: when you choose Noctalia Greeter or tuigreet, it is backed up once as `config.toml.void-desktop-setup.bak` and its session is changed to that greeter. If a later run chooses the other one, only the command this script wrote is replaced. A configuration that already starts the chosen greeter is kept, along with your own options. The packaged virtual terminal (`vt = 7`) is kept, because Void's agetty services own tty1–tty6; the script warns when greetd shares a terminal with an enabled agetty, as with the `vt = 1` written by earlier versions. Any other custom greetd file, or an existing backup, prevents automatic migration, with a warning and no new greetd service activation.
 
-New Niri, Sway and Umbriel configurations use the [keyboard](#keyboard) you choose. Niri's is minimal, with the Kitty/Fuzzel shortcuts. Umbriel's adds `Mod+Shift+E` for Fuzzel to the packaged shortcuts, such as `Mod+Return` (Kitty), `Mod` alone (Noctalia launcher), `Mod+Q` (close window) and `Mod+Escape` (quit, after confirming with Enter). Without Noctalia, `Mod` alone opens Fuzzel and the volume keys use `wpctl`; the packaged media and brightness keys need Noctalia. In Niri, Noctalia starts with `noctalia --daemon` when its binary is available. Noctalia Greeter uses the installed `noctalia-greeter-session` wrapper, and both greetd greeters use an existing `_greeter` or `greeter` account. Noctalia Greeter's state directory and new `greeter.toml` are created with that account's ownership. Existing custom greeter settings remain untouched.
+New Niri, Sway and Umbriel configurations use the [keyboard](#keyboard) you choose. Niri's is minimal, with its [usual shortcuts](#niri-shortcuts). Umbriel's adds `Mod+Shift+E` for Fuzzel to the packaged shortcuts, such as `Mod+Return` (Kitty), `Mod` alone (Noctalia launcher), `Mod+Q` (close window) and `Mod+Escape` (quit, after confirming with Enter). Without Noctalia, `Mod` alone opens Fuzzel and the volume keys use `wpctl`; the packaged media and brightness keys need Noctalia. In Niri, Noctalia starts with `noctalia --daemon` when its binary is available. Noctalia Greeter uses the installed `noctalia-greeter-session` wrapper, and both greetd greeters use an existing `_greeter` or `greeter` account. Noctalia Greeter's state directory and new `greeter.toml` are created with that account's ownership. Existing custom greeter settings remain untouched.
 
 For a fresh Noctalia profile, the bundled JPEG is installed in `/usr/share/backgrounds/` and selected through `~/.config/noctalia/00-void-desktop-setup.toml`. Existing TOML, legacy `settings.json`, or GUI-managed `~/.local/state/noctalia/settings.toml` prevent profile seeding and are preserved. Noctalia Greeter receives the same image, with or without Noctalia, with `fill_mode = "crop"` and a complete Synced palette, required by Greeter 1.2.1. A comment-only packaged greeter file or the script's old minimal wallpaper settings can be upgraded once, with a `greeter.toml.void-desktop-setup.bak` backup; other settings and symlinks are preserved.
 
@@ -228,7 +256,7 @@ bash tests/mock-smoke-tests.sh
 shellcheck void-desktop-setup.sh tests/mock-smoke-tests.sh  # when installed
 ```
 
-The mock harness runs package, group and service commands as mocks, and real file operations only in temporary directories. Apply runs source the actual script and replace platform preflight checks; direct and stdin-fed dry runs exercise its normal entrypoint, including the executable bit and piped installation path. Scenarios cover Intel/AMD, multiple NVIDIA generations, unknown/mixed GPUs, window manager, environment and greeter combinations, both languages, every keyboard, invalid answers and cancellation, audio/Bluetooth/Vulkan, session alternatives, network consent/conflicts/failure, Noctalia consent/reuse, repository failures, custom files/links, repeated execution and dry-run snapshots. Input paths have timeouts so missing input cannot hang the suite.
+The mock harness runs package, group and service commands as mocks, and real file operations only in temporary directories. Apply runs source the actual script and replace platform preflight checks; direct and stdin-fed dry runs exercise its normal entrypoint, including the executable bit and piped installation path. Scenarios cover Intel/AMD, multiple NVIDIA generations, unknown/mixed GPUs, window manager, environment and greeter combinations, both languages, every keyboard and its Niri shortcuts, invalid answers and cancellation, audio/Bluetooth/Vulkan, session alternatives, network consent/conflicts/failure, Noctalia consent/reuse, repository failures, custom files/links, repeated execution and dry-run snapshots. Input paths have timeouts so missing input cannot hang the suite.
 
 The Niri + Noctalia path was installed in a Void live QEMU VM on 2026-10-04. On 2026-10-10, graphical greeter login, a Niri session with a user D-Bus bus, Noctalia, Kitty, and the bundled wallpaper in both the greeter and desktop were verified with KVM and VirtIO OpenGL. Generated configuration passed `niri validate` and `noctalia config validate`.
 
@@ -243,6 +271,8 @@ On 2026-12-25 and 2026-12-26 the script was run on Void installed to disk (x86_6
 
 Every session had a user D-Bus bus, the sound card in `wpctl status`, portals that answered and the chosen keyboard. Each greeter listed every session once, accepted a password that needs that keyboard and came back after closing the session. The console keyboard and NetworkManager were still in place after a reboot, and a second run changed no files. The four desktops also started one after another from the console, without a greeter.
 
+In the first VM, a virtual keyboard pressed every [Niri shortcut](#niri-shortcuts) on each of the nine keyboards, and Niri 26.04 ran the right action every time. On the Spanish one, the effect of the shortcuts in that table and of the volume and microphone keys was checked too, with and without Noctalia for those keys.
+
 Checked outside Void, with the files the script generates: Umbriel without Noctalia in a QEMU VM, where the launcher and volume keys called Fuzzel and `wpctl`; the repository setup (key accepted or declined, unreachable repository, cancelled) with real XBPS and local signed test repositories; and the nine keyboards in libxkbcommon 1.13.2 and kbd 2.9.0, the versions Void packages.
 
 Remaining checks include:
@@ -251,6 +281,7 @@ Remaining checks include:
 - XBPS availability for other architectures and for musl.
 - Audible playback, ALSA applications, and Bluetooth pairing and headset playback/microphone/profile switching.
 - Wi-Fi with NetworkManager: credentials and reconnection.
+- The media and brightness keys: the VMs had no player and no display with adjustable brightness.
 - Screen sharing and file dialogs from real applications, and the lid and suspend on a laptop.
 
 Nouveau fallback does not remove existing NVIDIA packages/blacklists or guarantee Vulkan support. Legacy drivers may fail with current kernels and do not imply compatibility with every selected Wayland compositor. Preserved custom configuration can require manual integration even when the script completes.
@@ -265,7 +296,7 @@ Nouveau fallback does not remove existing NVIDIA packages/blacklists or guarante
 - Keyboard: Void Handbook, [rc.conf](https://docs.voidlinux.org/config/rc-files.html); [void-installer](https://github.com/void-linux/void-mklive/blob/master/installer.sh), which sets `KEYMAP` the same way; [KWin](https://github.com/KDE/kwin/blob/v6.8.4/src/xkb.cpp); initramfs keymap in [mkinitcpio](https://github.com/archlinux/mkinitcpio/blob/v41/install/keymap) and [dracut](https://github.com/dracut-ng/dracut-ng/blob/112/modules.d/20i18n/module-setup.sh).
 - Void Handbook: [XBPS repositories](https://docs.voidlinux.org/xbps/repositories/index.html), [configuration precedence / changing mirrors](https://docs.voidlinux.org/xbps/repositories/mirrors/changing.html).
 - Official [Void package templates](https://github.com/void-linux/void-packages/tree/818cc6ea4ef4b9667e430270adc1451874053e11/srcpkgs) checked for current package names/subpackages, services and examples.
-- Niri: [important software / portals](https://niri-wm.github.io/niri/Important-Software.html), [session startup](https://niri-wm.github.io/niri/Getting-Started.html), [portal defaults](https://github.com/niri-wm/niri/blob/main/resources/niri-portals.conf).
+- Niri: [important software / portals](https://niri-wm.github.io/niri/Important-Software.html), [session startup](https://niri-wm.github.io/niri/Getting-Started.html), [portal defaults](https://github.com/niri-wm/niri/blob/main/resources/niri-portals.conf), [default configuration](https://github.com/niri-wm/niri/blob/v26.04/resources/default-config.kdl) and [key bindings](https://niri-wm.github.io/niri/Configuration%3A-Key-Bindings.html); [Noctalia settings for Niri](https://github.com/noctalia-dev/noctalia/blob/main/docs/user/compositor-settings/niri.mdx).
 - Umbriel: [configuration](https://github.com/noctalia-dev/umbriel/blob/main/docs/user/configuration.md), [getting started](https://github.com/noctalia-dev/umbriel/blob/main/docs/user/getting-started.md) and [Noctalia settings for Umbriel](https://github.com/noctalia-dev/noctalia/blob/main/docs/user/compositor-settings/umbriel.mdx) and [for Sway](https://github.com/noctalia-dev/noctalia/blob/main/docs/user/compositor-settings/sway-scroll.mdx); [UniversalRepository](https://github.com/universalrepository/packages).
 - Turnstile: [configuration syntax](https://github.com/chimera-linux/turnstile/blob/v0.1.11/turnstiled.conf.in), [boolean parser](https://github.com/chimera-linux/turnstile/blob/v0.1.11/src/cfg_utils.cc), matching the version in Void's package template.
 
@@ -351,11 +382,39 @@ Una sola respuesta pone el teclado en todos los sitios donde escribes:
 
 Enter toma el teclado que ya usa la consola. Si no hay ninguno configurado, o es el estadounidense, decide el idioma del script: español (España) o inglés (EE. UU.).
 
-Se conserva lo que ya tenías: las configuraciones de escritorio existentes, un teclado definido en otros archivos de Xorg y un mapa de consola que no sea uno de estos teclados. El script dice qué conserva y, salvo en Xorg, qué línea pone el teclado que has elegido. Si el tuyo no está en la lista, elige el más parecido y cambia después el código en esos archivos. Para cambiarlo más adelante, vuelve a ejecutar el script: actualiza la pantalla de inicio de sesión y la consola.
+Se conserva lo que ya tenías: las configuraciones de escritorio existentes, un teclado definido en otros archivos de Xorg y un mapa de consola que no sea uno de estos teclados. El script dice qué conserva y, salvo en Xorg, qué línea pone el teclado que has elegido. Si el tuyo no está en la lista, elige el más parecido y cambia después el código en esos archivos y, en Niri, los [atajos](#atajos-de-niri) con símbolos. Para cambiarlo más adelante, vuelve a ejecutar el script: actualiza la pantalla de inicio de sesión y la consola.
 
 Un teclado definido en `[keyboard]`, en el `greeter.toml` de Noctalia Greeter, tiene prioridad sobre el archivo de Xorg. SDDM muestra `us` hasta que pulsas una tecla, aunque ya usa el teclado que has elegido.
 
 Con otro teclado, los símbolos de tu contraseña pueden estar en otras teclas. Lo mismo ocurre con la clave de un disco cifrado si usas mkinitcpio con su hook `keymap`, que lee `KEYMAP` de `/etc/rc.conf` al generar el initramfs. dracut, el que Void trae por defecto, no lee ese archivo.
+
+### Atajos de Niri
+
+Las configuraciones nuevas de Niri traen los atajos de [su configuración de serie](https://niri-wm.github.io/niri/Getting-Started.html#main-default-hotkeys), escritos para el teclado que elijas. No están los que usan programas que el script no instala, como el bloqueo de pantalla. `Mod` es la tecla Super (Windows). Estos son los principales:
+
+| Atajo | Qué hace |
+| --- | --- |
+| `Mod+?` | Muestra la lista de los atajos principales |
+| `Mod+Return` | Abre la terminal (Kitty) |
+| `Mod+D` o `Mod+Shift+E` | Abre el lanzador (Fuzzel) |
+| `Mod+Q` | Cierra la ventana |
+| `Mod` + flechas | Va a otra ventana; si añades `Ctrl`, mueve la ventana |
+| De `Mod+1` a `Mod+9`, `Mod+Re Pág`, `Mod+Av Pág` | Va a otro espacio de trabajo; si añades `Ctrl`, lleva allí la ventana |
+| `Mod+O` | Muestra todas las ventanas y espacios de trabajo |
+| `Mod+[`, `Mod+]` | Mete la ventana en la columna de ese lado, o la saca de la que comparte |
+| `Mod+-`, `Mod++`, `Mod+R` | Cambia el ancho |
+| `Mod+F`, `Mod+Shift+F` | Todo el ancho, pantalla completa |
+| `Mod+V` | Hace flotar la ventana, o la devuelve a su sitio |
+| `Impr Pant` | Hace una captura de pantalla |
+| `Ctrl+Alt+Supr` | Sale de Niri, confirmando con Enter |
+
+Los símbolos se escriben como siempre en tu teclado: en uno español, `Mod+[` es `Mod`, `AltGr` y la tecla a la derecha de la P. La lista de Niri llama `Mod5` a AltGr. En un teclado francés, los números no necesitan Mayús, y `Mod+)` sustituye a `Mod+-`, que comparte tecla con el 6.
+
+En la configuración de serie de Niri, `Mod+Shift+E` también sirve para salir. Aquí abre el lanzador, como en la configuración de Umbriel.
+
+Con Noctalia, las teclas de volumen, micrófono, multimedia y brillo pasan por él. Sin Noctalia, las de volumen y micrófono usan `wpctl`, y las multimedia y de brillo no hacen nada.
+
+Una configuración que ya existe se conserva. Si no tiene atajos para moverte entre ventanas, como las que escribían las versiones anteriores, el script muestra una orden que le cambia el nombre: ejecútala y después vuelve a ejecutar el script.
 
 ### Pantalla de inicio de sesión (greeter)
 
@@ -479,7 +538,7 @@ Los demás servicios globales son `dbus`, `bluetoothd`, `seatd` y `turnstiled` s
 
 Se conservan archivos, enlaces personalizados (incluidos los rotos), wallpapers y entradas de servicio. La pregunta del teclado solo cambia dos archivos que pueden existir ya: `/etc/rc.conf`, donde pone `KEYMAP`, y `00-keyboard.conf`, si lo escribió el script. En Plasma, el enlace que creaban las versiones anteriores para arrancar [PipeWire](#pipewire-y-bluetooth) se sustituye por un archivo que usa el lanzador. Los archivos idénticos y enlaces esperados se reutilizan. Los nuevos archivos/directorios de usuario pertenecen al usuario de escritorio; no se hace `chown` recursivo de árboles existentes. Se omiten paquetes ya instalados. Una migración con copia de respaldo es la configuración predeterminada reconocible de greetd (`agreety --cmd /bin/sh`): al elegir Noctalia Greeter o tuigreet, se guarda una copia única `config.toml.void-desktop-setup.bak` y se cambia su sesión a ese greeter. Si en otra ejecución eliges el otro, solo se sustituye la orden que escribió el script. Una configuración que ya arranca el greeter elegido se conserva, con tus propias opciones. Se mantiene la terminal virtual del paquete (`vt = 7`), porque los servicios agetty de Void ocupan tty1–tty6; se avisa si greetd comparte terminal con un agetty activado, como ocurre con el `vt = 1` que escribían versiones anteriores. Cualquier otra configuración personalizada, o una copia ya existente, impide la migración automática; se avisa y no se activa un servicio greetd nuevo.
 
-Las configuraciones nuevas de Niri, Sway y Umbriel usan el [teclado](#teclado) que elijas. La de Niri es mínima, con los atajos Kitty/Fuzzel. La de Umbriel añade `Mod+Shift+E` para Fuzzel a los atajos del paquete, como `Mod+Return` (Kitty), `Mod` solo (lanzador de Noctalia), `Mod+Q` (cerrar ventana) y `Mod+Escape` (salir, confirmando con Enter). Sin Noctalia, al pulsar únicamente `Mod` se abre Fuzzel y las teclas de volumen usan `wpctl`; las teclas multimedia y de brillo del paquete necesitan Noctalia. En Niri, Noctalia arranca con `noctalia --daemon` si existe el binario. Noctalia Greeter utiliza `noctalia-greeter-session`, y los dos greeters de greetd usan una cuenta `_greeter` o `greeter` existente. El directorio de estado de Noctalia Greeter y el nuevo `greeter.toml` se crean con esa cuenta como propietaria; las configuraciones personalizadas se conservan.
+Las configuraciones nuevas de Niri, Sway y Umbriel usan el [teclado](#teclado) que elijas. La de Niri es mínima, con sus [atajos habituales](#atajos-de-niri). La de Umbriel añade `Mod+Shift+E` para Fuzzel a los atajos del paquete, como `Mod+Return` (Kitty), `Mod` solo (lanzador de Noctalia), `Mod+Q` (cerrar ventana) y `Mod+Escape` (salir, confirmando con Enter). Sin Noctalia, al pulsar únicamente `Mod` se abre Fuzzel y las teclas de volumen usan `wpctl`; las teclas multimedia y de brillo del paquete necesitan Noctalia. En Niri, Noctalia arranca con `noctalia --daemon` si existe el binario. Noctalia Greeter utiliza `noctalia-greeter-session`, y los dos greeters de greetd usan una cuenta `_greeter` o `greeter` existente. El directorio de estado de Noctalia Greeter y el nuevo `greeter.toml` se crean con esa cuenta como propietaria; las configuraciones personalizadas se conservan.
 
 Para un perfil nuevo de Noctalia, se instala el JPEG incluido en `/usr/share/backgrounds/` y se selecciona mediante `~/.config/noctalia/00-void-desktop-setup.toml`. Si ya hay archivos TOML, el antiguo `settings.json` o ajustes de la interfaz en `~/.local/state/noctalia/settings.toml`, se conservan y no se añade esa configuración. Noctalia Greeter recibe la misma imagen, con o sin Noctalia, con `fill_mode = "crop"` y una paleta Synced completa, necesaria en Greeter 1.2.1. Un archivo del paquete con solo comentarios o la configuración mínima del fondo generada por versiones anteriores del script se actualizan una vez, con copia `greeter.toml.void-desktop-setup.bak`; otras configuraciones y enlaces se conservan.
 
@@ -497,7 +556,7 @@ bash tests/mock-smoke-tests.sh
 shellcheck void-desktop-setup.sh tests/mock-smoke-tests.sh  # si está instalado
 ```
 
-El harness simula paquetes, grupos y servicios; las operaciones reales de archivos quedan en directorios temporales. Las ejecuciones de aplicación cargan el script real y sustituyen las comprobaciones de plataforma; los dry runs directos y por entrada estándar prueban la entrada normal, incluido el permiso de ejecución y la instalación canalizada. Se cubren Intel/AMD, generaciones NVIDIA, GPU desconocidas/mezcladas, combinaciones de gestor de ventanas, entorno y greeter, los dos idiomas, todos los teclados, respuestas no válidas y cancelación, audio/Bluetooth/Vulkan, alternativas de sesión, red/conflictos/consentimiento/fallos, Noctalia, fallos del repositorio, configuraciones/enlaces personalizados, segunda ejecución y snapshots de dry run. Las entradas tienen timeout para evitar bloqueos.
+El harness simula paquetes, grupos y servicios; las operaciones reales de archivos quedan en directorios temporales. Las ejecuciones de aplicación cargan el script real y sustituyen las comprobaciones de plataforma; los dry runs directos y por entrada estándar prueban la entrada normal, incluido el permiso de ejecución y la instalación canalizada. Se cubren Intel/AMD, generaciones NVIDIA, GPU desconocidas/mezcladas, combinaciones de gestor de ventanas, entorno y greeter, los dos idiomas, todos los teclados y sus atajos de Niri, respuestas no válidas y cancelación, audio/Bluetooth/Vulkan, alternativas de sesión, red/conflictos/consentimiento/fallos, Noctalia, fallos del repositorio, configuraciones/enlaces personalizados, segunda ejecución y snapshots de dry run. Las entradas tienen timeout para evitar bloqueos.
 
 La ruta Niri + Noctalia se instaló en una VM live de Void con QEMU el 2026-10-04. El 2026-10-10 se verificaron el acceso gráfico, la sesión Niri con D-Bus de usuario, Noctalia, Kitty y el fondo incluido tanto en el greeter como en el escritorio, con KVM y VirtIO OpenGL. La configuración generada pasó `niri validate` y `noctalia config validate`.
 
@@ -512,6 +571,8 @@ El 2026-12-25 y el 2026-12-26 se ejecutó el script en Void instalado en disco (
 
 Todas las sesiones tenían un bus D-Bus de usuario, la tarjeta de sonido en `wpctl status`, portales que respondían y el teclado elegido. Cada greeter mostró todas las sesiones una sola vez, aceptó una contraseña que necesita ese teclado y volvió al cerrar la sesión. El teclado de la consola y NetworkManager seguían en su sitio tras reiniciar, y una segunda ejecución no cambió ningún archivo. Los cuatro escritorios también arrancaron uno tras otro desde la consola, sin greeter.
 
+En la primera VM, un teclado virtual pulsó todos los [atajos de Niri](#atajos-de-niri) en cada uno de los nueve teclados, y Niri 26.04 ejecutó siempre la acción correcta. En el español se comprobó además el efecto de los atajos de esa tabla y de las teclas de volumen y micrófono, estas últimas con y sin Noctalia.
+
 Fuera de Void se comprobaron, con los archivos que genera el script: Umbriel sin Noctalia en una VM de QEMU, donde el lanzador y las teclas de volumen llamaron a Fuzzel y `wpctl`; la configuración del repositorio (clave aceptada o rechazada, repositorio inaccesible, cancelación) con XBPS real y repositorios locales firmados de prueba; y los nueve teclados en libxkbcommon 1.13.2 y kbd 2.9.0, las versiones de Void.
 
 Queda por comprobar:
@@ -520,6 +581,7 @@ Queda por comprobar:
 - Paquetes XBPS para otras arquitecturas y para musl.
 - Sonido audible, aplicaciones ALSA, emparejamiento Bluetooth y reproducción/micrófono/cambio de perfiles de auriculares.
 - Wi-Fi con NetworkManager: credenciales y reconexión.
+- Las teclas multimedia y de brillo: las VM no tenían reproductor ni pantalla con brillo ajustable.
 - Compartir pantalla y diálogos de archivos desde aplicaciones reales, y la tapa y la suspensión en un portátil.
 
 El fallback Nouveau no elimina paquetes NVIDIA/blacklists anteriores ni garantiza Vulkan. Los drivers legacy pueden fallar con kernels recientes y no garantizan compatibilidad con todos los compositores Wayland. Conservar configuración personalizada puede requerir integración manual aunque el script termine.
