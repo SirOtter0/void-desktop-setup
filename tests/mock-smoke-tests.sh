@@ -17,6 +17,18 @@ assert_package() { assert_contains "$CASE_DIR/packages" "^$1$"; }
 # What is still on the console when the installation ends.
 save_summary() { sed 's/\x1b\[[0-9;]*m//g' "$CASE_DIR/run.log" | sed -n '/Setup completed successfully\|Instalación completada/,$p' > "$CASE_DIR/summary"; }
 assert_no_package() { assert_not_contains "$CASE_DIR/packages" "^$1$"; }
+# Niri's shortcuts, one per line: the keys and what they do. It rejects the whole file if one is
+# repeated, whatever the order of its modifiers.
+save_shortcuts() {
+    sed -n '/^binds {$/,/^}$/s|^ *\([^ /][^ ]*\) .*{ \(.*\); }.*$|\1 \2|p' "$CASE_DIR/home/.config/niri/config.kdl" > "$CASE_DIR/shortcuts"
+    local repeated
+    repeated="$(awk '{
+        keys = tolower($1); key = keys; sub(/.*\+/, "", key)
+        print (keys ~ /mod\+/) (keys ~ /ctrl\+/) (keys ~ /shift\+/) (keys ~ /alt\+/) (keys ~ /mod5\+/), key
+    }' "$CASE_DIR/shortcuts" | sort | uniq -d)"
+    [[ -z "$repeated" ]] || fail "repeated shortcuts in $CASE_DIR: $repeated"
+}
+assert_shortcut() { grep -Fxq -- "$1 $2" "$CASE_DIR/shortcuts" || fail "'$1' does not do '$2' in $CASE_DIR"; }
 
 new_case() {
     CASE_DIR="$TMP_ROOT/$1"
@@ -1098,6 +1110,119 @@ for expected in 1:es:es 2:latam:la-latin1 3:us:us 4:gb:uk 5:fr:fr 6:de:de 7:it:i
     assert_contains "$CASE_DIR/home/.config/sway/config" "^input type:keyboard xkb_layout $layout$"
     [[ "$(cat "$CASE_DIR/etc/rc.conf")" == "KEYMAP=$keymap" ]] || fail "wrong console keymap for option $number"
 done
+
+# Niri's usual shortcuts. It compares the key without Shift or AltGr (Mod5), so some depend on the
+# keyboard. "lacks" are the keys of its default shortcuts that the keyboard does not have.
+while read -r number lacks help left right expel narrower wider digits; do
+    new_case "niri_shortcuts_$number"
+    KEYBOARD="$number"
+    run_case $'1\n\n\nn\ny'
+    save_shortcuts
+    assert_shortcut "Mod+Shift+$help" 'show-hotkey-overlay'
+    assert_shortcut "Mod+$left" 'consume-or-expel-window-left'
+    assert_shortcut "Mod+$right" 'consume-or-expel-window-right'
+    assert_shortcut "Mod+$expel" 'expel-window-from-column'
+    assert_shortcut "Mod+$narrower" 'set-column-width "-10%"'
+    assert_shortcut "Mod+$wider" 'set-column-width "+10%"'
+    assert_shortcut "Mod+Shift+$narrower" 'set-window-height "-10%"'
+    assert_shortcut "Mod+Shift+$wider" 'set-window-height "+10%"'
+    read -ra keys <<< "$digits"
+    for workspace in {1..9}; do
+        assert_shortcut "Mod+${keys[workspace - 1]}" "focus-workspace $workspace"
+        assert_shortcut "Mod+Ctrl+${keys[workspace - 1]}" "move-column-to-workspace $workspace"
+    done
+    if grep -Ei "\+($lacks) " "$CASE_DIR/shortcuts"; then fail "keys that keyboard $number does not have"; fi
+done <<'EOF_KEYS'
+1 slash|equal|bracketleft|bracketright apostrophe Mod5+dead_grave Mod5+plus Period Minus plus 1 2 3 4 5 6 7 8 9
+2 slash|equal|bracketleft|bracketright apostrophe braceleft braceright Period Minus plus 1 2 3 4 5 6 7 8 9
+3 none Slash BracketLeft BracketRight Period Minus Equal 1 2 3 4 5 6 7 8 9
+4 none Slash BracketLeft BracketRight Period Minus Equal 1 2 3 4 5 6 7 8 9
+5 slash|period|bracketleft|bracketright|[1-9] comma Mod5+parenleft Mod5+parenright semicolon parenright Equal ampersand eacute quotedbl apostrophe parenleft minus egrave underscore ccedilla
+6 slash|equal|bracketleft|bracketright ssharp Mod5+8 Mod5+9 Period Minus plus 1 2 3 4 5 6 7 8 9
+7 slash|equal|bracketleft|bracketright apostrophe Mod5+egrave Mod5+plus Period Minus plus 1 2 3 4 5 6 7 8 9
+8 slash|equal|bracketleft|bracketright apostrophe Mod5+8 Mod5+9 Period Minus plus 1 2 3 4 5 6 7 8 9
+9 none Slash BracketLeft BracketRight Period Minus Equal 1 2 3 4 5 6 7 8 9
+EOF_KEYS
+
+# The same on every keyboard. The ones this script always had are kept: Mod+Shift+E opens Fuzzel.
+new_case niri_shortcuts
+run_case $'1\n\n\nn\ny'
+save_shortcuts
+while read -r shortcut action; do assert_shortcut "$shortcut" "$action"; done <<'EOF_SHORTCUTS'
+Mod+Return spawn "kitty"
+Mod+Shift+E spawn "fuzzel"
+Mod+D spawn "fuzzel"
+Mod+Q close-window
+Ctrl+Alt+Delete quit
+Mod+Left focus-column-left
+Mod+Right focus-column-right
+Mod+Up focus-window-up
+Mod+Down focus-window-down
+Mod+Ctrl+Left move-column-left
+Mod+Ctrl+Right move-column-right
+Mod+Ctrl+Up move-window-up
+Mod+Ctrl+Down move-window-down
+Mod+Page_Down focus-workspace-down
+Mod+Page_Up focus-workspace-up
+Mod+Ctrl+Page_Down move-column-to-workspace-down
+Mod+Ctrl+Page_Up move-column-to-workspace-up
+Mod+Shift+Left focus-monitor-left
+Mod+Shift+Ctrl+Left move-column-to-monitor-left
+Mod+Comma consume-window-into-column
+Mod+R switch-preset-column-width
+Mod+F maximize-column
+Mod+Shift+F fullscreen-window
+Mod+V toggle-window-floating
+Mod+Shift+V switch-focus-between-floating-and-tiling
+Mod+O toggle-overview
+Print screenshot
+XF86AudioRaiseVolume spawn "wpctl" "set-volume" "-l" "1" "@DEFAULT_AUDIO_SINK@" "5%+"
+XF86AudioLowerVolume spawn "wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "5%-"
+XF86AudioMute spawn "wpctl" "set-mute" "@DEFAULT_AUDIO_SINK@" "toggle"
+EOF_SHORTCUTS
+# Without Noctalia nothing here handles these.
+assert_not_contains "$CASE_DIR/shortcuts" 'XF86(MonBrightness|AudioPlay)|playerctl|brightnessctl|alacritty|swaylock'
+
+# With it, they go through Noctalia, as in Umbriel, so that it shows its indicators.
+new_case niri_shortcuts_noctalia
+run_case $'1\n1\n\ny\nn\ny'
+save_shortcuts
+while read -r shortcut action; do assert_shortcut "$shortcut" "$action"; done <<'EOF_SHORTCUTS'
+Mod+Return spawn "kitty"
+Mod+Left focus-column-left
+Ctrl+Alt+Delete quit
+XF86AudioRaiseVolume spawn "noctalia" "msg" "volume-up"
+XF86AudioLowerVolume spawn "noctalia" "msg" "volume-down"
+XF86AudioMute spawn "noctalia" "msg" "volume-mute"
+XF86AudioMicMute spawn "noctalia" "msg" "mic-mute"
+XF86AudioPlay spawn "noctalia" "msg" "media" "toggle"
+XF86AudioNext spawn "noctalia" "msg" "media" "next"
+XF86AudioPrev spawn "noctalia" "msg" "media" "previous"
+XF86MonBrightnessUp spawn "noctalia" "msg" "brightness-up"
+XF86MonBrightnessDown spawn "noctalia" "msg" "brightness-down"
+EOF_SHORTCUTS
+assert_not_contains "$CASE_DIR/shortcuts" wpctl
+
+# Earlier versions wrote only three. Their file is kept, and the script says how to get the rest.
+new_case niri_shortcuts_older_version
+mkdir -p "$CASE_DIR/home/.config/niri"
+config="$CASE_DIR/home/.config/niri/config.kdl"
+printf '// focus-column-left\nlayout {\n    focus-ring { width 2; }\n}\nbinds {\n    Mod+Return { spawn "kitty"; }\n    Mod+Q { close-window; }\n    Mod+Shift+E { spawn "fuzzel"; }\n}\n' > "$config"
+cp "$config" "$CASE_DIR/older"
+run_case $'1\n\n\nn\ny'
+cmp "$CASE_DIR/older" "$config" || fail 'changed an existing Niri configuration'
+save_summary # The warnings are repeated there.
+assert_contains "$CASE_DIR/summary" '/niri/config.kdl has no shortcuts to move between windows'
+assert_contains "$CASE_DIR/summary" "^ +mv $config $config.old$"
+mv "$config" "$config.old"
+run_case $'1\n\n\nn\ny'
+save_shortcuts
+assert_shortcut Mod+Left focus-column-left
+run_case $'1\n\n\nn\ny'
+assert_not_contains "$CASE_DIR/run.log" 'has no shortcuts'
+echo 'include "my-shortcuts.kdl"' > "$config" # They may be in another file.
+run_case $'1\n\n\nn\ny'
+assert_not_contains "$CASE_DIR/run.log" 'has no shortcuts'
 
 # Enter keeps the console's keyboard. Without one, or with the default one, the language decides.
 number=0

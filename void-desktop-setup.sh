@@ -1866,6 +1866,173 @@ explain_keyboard() {
         "→ $file conserva su teclado. Para $KEYBOARD_NAME, pon:" "${@:3}"
 }
 
+# The shortcuts of Niri's default configuration, except those whose program is not installed here.
+# Mod+Shift+E also leaves Niri there; here it opens Fuzzel, as it always has.
+# "niri_shortcuts noctalia" sends the volume, media and brightness keys to Noctalia.
+niri_shortcuts() {
+    # Niri compares the key without Shift or AltGr (Mod5), so these depend on the keyboard.
+    local help=Slash left=BracketLeft right=BracketRight expel=Period narrower=Minus wider=Equal
+    local digits=(1 2 3 4 5 6 7 8 9)
+    case "$KEYBOARD" in
+        es) help=apostrophe left=Mod5+dead_grave right=Mod5+plus wider=plus ;;
+        latam) help=apostrophe left=braceleft right=braceright wider=plus ;;
+        it) help=apostrophe left=Mod5+egrave right=Mod5+plus wider=plus ;;
+        pt) help=apostrophe left=Mod5+8 right=Mod5+9 wider=plus ;;
+        de) help=ssharp left=Mod5+8 right=Mod5+9 wider=plus ;;
+        fr)
+            # The minus sign shares its key with the 6.
+            help=comma left=Mod5+parenleft right=Mod5+parenright expel=semicolon narrower=parenright
+            digits=(ampersand eacute quotedbl apostrophe parenleft minus egrave underscore ccedilla)
+            ;;
+    esac
+    local number workspaces=""
+    for number in {1..9}; do
+        workspaces+="    Mod+${digits[number - 1]} { focus-workspace $number; }"$'\n'
+        workspaces+="    Mod+Ctrl+${digits[number - 1]} { move-column-to-workspace $number; }"$'\n'
+    done
+
+    cat <<EOF_SHORTCUTS
+    // Mod is the Super (Windows) key. These are for the "$KEYBOARD" keyboard.
+    // Mod+?: list of the main shortcuts.
+    Mod+Shift+$help { show-hotkey-overlay; }
+
+    Mod+Return { spawn "kitty"; }
+    Mod+T { spawn "kitty"; }
+    Mod+D { spawn "fuzzel"; }
+    Mod+Shift+E { spawn "fuzzel"; }
+    Mod+Q repeat=false { close-window; }
+    Mod+O repeat=false { toggle-overview; }
+    // It asks for confirmation.
+    Ctrl+Alt+Delete { quit; }
+
+    // Go to another window; with Ctrl, move the window.
+    Mod+Left { focus-column-left; }
+    Mod+Down { focus-window-down; }
+    Mod+Up { focus-window-up; }
+    Mod+Right { focus-column-right; }
+    Mod+H { focus-column-left; }
+    Mod+J { focus-window-down; }
+    Mod+K { focus-window-up; }
+    Mod+L { focus-column-right; }
+    Mod+Home { focus-column-first; }
+    Mod+End { focus-column-last; }
+    Mod+Ctrl+Left { move-column-left; }
+    Mod+Ctrl+Down { move-window-down; }
+    Mod+Ctrl+Up { move-window-up; }
+    Mod+Ctrl+Right { move-column-right; }
+    Mod+Ctrl+H { move-column-left; }
+    Mod+Ctrl+J { move-window-down; }
+    Mod+Ctrl+K { move-window-up; }
+    Mod+Ctrl+L { move-column-right; }
+    Mod+Ctrl+Home { move-column-to-first; }
+    Mod+Ctrl+End { move-column-to-last; }
+
+    // Go to another workspace; with Ctrl, take the window there; with Shift, move the workspace.
+    Mod+Page_Down { focus-workspace-down; }
+    Mod+Page_Up { focus-workspace-up; }
+    Mod+U { focus-workspace-down; }
+    Mod+I { focus-workspace-up; }
+    Mod+Ctrl+Page_Down { move-column-to-workspace-down; }
+    Mod+Ctrl+Page_Up { move-column-to-workspace-up; }
+    Mod+Ctrl+U { move-column-to-workspace-down; }
+    Mod+Ctrl+I { move-column-to-workspace-up; }
+    Mod+Shift+Page_Down { move-workspace-down; }
+    Mod+Shift+Page_Up { move-workspace-up; }
+    Mod+Shift+U { move-workspace-down; }
+    Mod+Shift+I { move-workspace-up; }
+$workspaces
+    // Go to another monitor; with Ctrl, take the window there.
+    Mod+Shift+Left { focus-monitor-left; }
+    Mod+Shift+Down { focus-monitor-down; }
+    Mod+Shift+Up { focus-monitor-up; }
+    Mod+Shift+Right { focus-monitor-right; }
+    Mod+Shift+H { focus-monitor-left; }
+    Mod+Shift+J { focus-monitor-down; }
+    Mod+Shift+K { focus-monitor-up; }
+    Mod+Shift+L { focus-monitor-right; }
+    Mod+Shift+Ctrl+Left { move-column-to-monitor-left; }
+    Mod+Shift+Ctrl+Down { move-column-to-monitor-down; }
+    Mod+Shift+Ctrl+Up { move-column-to-monitor-up; }
+    Mod+Shift+Ctrl+Right { move-column-to-monitor-right; }
+    Mod+Shift+Ctrl+H { move-column-to-monitor-left; }
+    Mod+Shift+Ctrl+J { move-column-to-monitor-down; }
+    Mod+Shift+Ctrl+K { move-column-to-monitor-up; }
+    Mod+Shift+Ctrl+L { move-column-to-monitor-right; }
+
+    // The same with the mouse wheel.
+    Mod+WheelScrollDown cooldown-ms=150 { focus-workspace-down; }
+    Mod+WheelScrollUp cooldown-ms=150 { focus-workspace-up; }
+    Mod+Ctrl+WheelScrollDown cooldown-ms=150 { move-column-to-workspace-down; }
+    Mod+Ctrl+WheelScrollUp cooldown-ms=150 { move-column-to-workspace-up; }
+    Mod+WheelScrollRight { focus-column-right; }
+    Mod+WheelScrollLeft { focus-column-left; }
+    Mod+Ctrl+WheelScrollRight { move-column-right; }
+    Mod+Ctrl+WheelScrollLeft { move-column-left; }
+    Mod+Shift+WheelScrollDown { focus-column-right; }
+    Mod+Shift+WheelScrollUp { focus-column-left; }
+    Mod+Ctrl+Shift+WheelScrollDown { move-column-right; }
+    Mod+Ctrl+Shift+WheelScrollUp { move-column-left; }
+
+    // Put windows in the same column, or take them out: Mod+[ Mod+] Mod+, Mod+.
+    Mod+$left { consume-or-expel-window-left; }
+    Mod+$right { consume-or-expel-window-right; }
+    Mod+Comma { consume-window-into-column; }
+    Mod+$expel { expel-window-from-column; }
+    Mod+W { toggle-column-tabbed-display; }
+
+    // Size: Mod+- and Mod++ change the width, and with Shift the height.
+    Mod+R { switch-preset-column-width; }
+    Mod+Shift+R { switch-preset-column-width-back; }
+    Mod+Ctrl+Shift+R { switch-preset-window-height; }
+    Mod+Ctrl+R { reset-window-height; }
+    Mod+F { maximize-column; }
+    Mod+Shift+F { fullscreen-window; }
+    Mod+M { maximize-window-to-edges; }
+    Mod+Ctrl+F { expand-column-to-available-width; }
+    Mod+C { center-column; }
+    Mod+Ctrl+C { center-visible-columns; }
+    Mod+$narrower { set-column-width "-10%"; }
+    Mod+$wider { set-column-width "+10%"; }
+    Mod+Shift+$narrower { set-window-height "-10%"; }
+    Mod+Shift+$wider { set-window-height "+10%"; }
+
+    // Floating windows.
+    Mod+V { toggle-window-floating; }
+    Mod+Shift+V { switch-focus-between-floating-and-tiling; }
+
+    // Screenshots: an area, the screen or the window.
+    Print { screenshot; }
+    Ctrl+Print { screenshot-screen; }
+    Alt+Print { screenshot-window; }
+
+    // Some applications, such as remote desktops, take the shortcuts; this gives them back.
+    Mod+Escape allow-inhibiting=false { toggle-keyboard-shortcuts-inhibit; }
+    Mod+Shift+P { power-off-monitors; }
+
+EOF_SHORTCUTS
+
+    if [[ "${1:-}" == noctalia ]]; then
+        cat <<'EOF_NOCTALIA_KEYS'
+    XF86AudioRaiseVolume allow-when-locked=true { spawn "noctalia" "msg" "volume-up"; }
+    XF86AudioLowerVolume allow-when-locked=true { spawn "noctalia" "msg" "volume-down"; }
+    XF86AudioMute allow-when-locked=true repeat=false { spawn "noctalia" "msg" "volume-mute"; }
+    XF86AudioMicMute allow-when-locked=true repeat=false { spawn "noctalia" "msg" "mic-mute"; }
+    XF86AudioPlay allow-when-locked=true repeat=false { spawn "noctalia" "msg" "media" "toggle"; }
+    XF86AudioNext allow-when-locked=true { spawn "noctalia" "msg" "media" "next"; }
+    XF86AudioPrev allow-when-locked=true { spawn "noctalia" "msg" "media" "previous"; }
+    XF86MonBrightnessUp allow-when-locked=true { spawn "noctalia" "msg" "brightness-up"; }
+    XF86MonBrightnessDown allow-when-locked=true { spawn "noctalia" "msg" "brightness-down"; }
+EOF_NOCTALIA_KEYS
+    else
+        cat <<'EOF_VOLUME_KEYS'
+    XF86AudioRaiseVolume allow-when-locked=true { spawn "wpctl" "set-volume" "-l" "1" "@DEFAULT_AUDIO_SINK@" "5%+"; }
+    XF86AudioLowerVolume allow-when-locked=true { spawn "wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "5%-"; }
+    XF86AudioMute allow-when-locked=true repeat=false { spawn "wpctl" "set-mute" "@DEFAULT_AUDIO_SINK@" "toggle"; }
+    XF86AudioMicMute allow-when-locked=true repeat=false { spawn "wpctl" "set-mute" "@DEFAULT_AUDIO_SOURCE@" "toggle"; }
+EOF_VOLUME_KEYS
+    fi
+}
+
 configure_shell_files() {
     log_step "[8/8] Creating user configurations..." "[8/8] Creando las configuraciones de usuario..."
 
@@ -1876,6 +2043,12 @@ configure_shell_files() {
             explain_kept_configuration Niri "$niri_cfg" "spawn-at-startup \"$PIPEWIRE_LAUNCHER\""
             explain_noctalia_startup "$niri_cfg" 'spawn-at-startup "noctalia" "--daemon"'
             explain_keyboard "$niri_cfg" 'layout[[:space:]]+"' "layout \"$KEYBOARD\" // input > keyboard > xkb"
+            if ! grep -Eqs '^[^/]*(focus-(column|window|workspace)|include[[:space:]])' "$niri_cfg"; then
+                # Earlier versions of this script wrote only three.
+                log_warn "→ $niri_cfg has no shortcuts to move between windows. To get the usual ones, rename it and run this script again:" \
+                    "→ $niri_cfg no tiene atajos para moverte entre ventanas. Para tener los habituales, cámbiale el nombre y vuelve a ejecutar el script:" \
+                    "mv $niri_cfg $niri_cfg.old"
+            fi
         else
             if $WANTS_NOCTALIA && have_cmd noctalia; then
                 write_file "$niri_cfg" <<EOF_NIRI_QS
@@ -1895,9 +2068,7 @@ input {
 }
 
 binds {
-    Mod+Return { spawn "kitty"; }
-    Mod+Q { close-window; }
-    Mod+Shift+E { spawn "fuzzel"; }
+$(niri_shortcuts noctalia)
 }
 EOF_NIRI_QS
             else
@@ -1916,9 +2087,7 @@ input {
 }
 
 binds {
-    Mod+Return { spawn "kitty"; }
-    Mod+Q { close-window; }
-    Mod+Shift+E { spawn "fuzzel"; }
+$(niri_shortcuts)
 }
 EOF_NIRI
                 log_info "→ Niri config created without Noctalia auto-start (not selected or binary unavailable)" \
