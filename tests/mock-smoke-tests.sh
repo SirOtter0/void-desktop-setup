@@ -1213,7 +1213,7 @@ run_case $'1\n\n\nn\ny'
 cmp "$CASE_DIR/older" "$config" || fail 'changed an existing Niri configuration'
 save_summary # The warnings are repeated there.
 assert_contains "$CASE_DIR/summary" '/niri/config.kdl has no shortcuts to move between windows'
-assert_contains "$CASE_DIR/summary" "^ +mv $config $config.old$"
+assert_contains "$CASE_DIR/summary" "^ +mv -i $config $config.old$"
 mv "$config" "$config.old"
 run_case $'1\n\n\nn\ny'
 save_shortcuts

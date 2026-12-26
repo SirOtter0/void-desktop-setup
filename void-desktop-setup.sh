@@ -2047,7 +2047,7 @@ configure_shell_files() {
                 # Earlier versions of this script wrote only three.
                 log_warn "→ $niri_cfg has no shortcuts to move between windows. To get the usual ones, rename it and run this script again:" \
                     "→ $niri_cfg no tiene atajos para moverte entre ventanas. Para tener los habituales, cámbiale el nombre y vuelve a ejecutar el script:" \
-                    "mv $niri_cfg $niri_cfg.old"
+                    "mv -i $niri_cfg $niri_cfg.old"
             fi
         else
             if $WANTS_NOCTALIA && have_cmd noctalia; then
