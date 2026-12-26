@@ -1331,7 +1331,8 @@ new_case pipewire_launcher
 run_case $'2\n\n\nn\ny'
 [[ -x "$LAUNCHER" ]] || fail 'the PipeWire launcher is not executable'
 touch "$CASE_DIR/open-bus"
-env DBUS_SESSION_BUS_ADDRESS="unix:path=$CASE_DIR/closed-bus,guid=1" sleep 30 &
+# Like the real one, it takes a moment to end, and only then does it release its lock.
+env DBUS_SESSION_BUS_ADDRESS="unix:path=$CASE_DIR/closed-bus,guid=1" bash -c 'trap "sleep 0.3; exit" TERM; for _ in {1..300}; do sleep 0.1; done' &
 closed=$!
 env DBUS_SESSION_BUS_ADDRESS="unix:path=$CASE_DIR/open-bus,guid=1" sleep 30 &
 open=$!
