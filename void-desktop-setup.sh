@@ -15,7 +15,7 @@ umask 022 # The login screen does not run as root and must be able to read the f
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
+BLUE='\033[1;34m' # The plain one is almost black on the console.
 NC='\033[0m'
 
 DRY_RUN=false
@@ -46,6 +46,7 @@ SYSTEM_WAYLAND_SESSIONS_DIR="${VDS_SYSTEM_WAYLAND_SESSIONS_DIR:-/usr/share/wayla
 ALSA_CONF_DIR="${VDS_ALSA_CONF_DIR:-/etc/alsa/conf.d}"
 ALSA_SHARE_DIR="${VDS_ALSA_SHARE_DIR:-/usr/share/alsa/alsa.conf.d}"
 PIPEWIRE_SYSTEM_DIR="${VDS_PIPEWIRE_SYSTEM_DIR:-/etc/pipewire}"
+PIPEWIRE_LAUNCHER="${VDS_PIPEWIRE_LAUNCHER:-/usr/local/bin/void-desktop-pipewire}"
 TURNSTILE_CONF="${VDS_TURNSTILE_CONF:-/etc/turnstile/turnstiled.conf}"
 XBPS_SYSTEM_REPO_DIR="${VDS_XBPS_SYSTEM_REPO_DIR:-/usr/share/xbps.d}"
 GREETD_CONF="${VDS_GREETD_CONF:-/etc/greetd/config.toml}"
@@ -104,6 +105,7 @@ AUDIO_AUTOSTART=true
 INSTALLED_LOG=()
 ENABLED_SERVICES=()
 SKIPPED_SERVICES=()
+WARNINGS=()
 
 declare -A INSTALLED_PACKAGE_SET=()
 
@@ -138,8 +140,16 @@ log_ok() {
     echo -e "${GREEN}$(text "$@")${NC}"
 }
 
+# Lines for the user to copy, if any, come after the two texts. The summary repeats the
+# warnings, because a text console cannot scroll back to them.
 log_warn() {
-    echo -e "${YELLOW}$(text "$@")${NC}"
+    local warning
+    warning="$(echo -e "${YELLOW}$(text "$1" "$2")${NC}")"
+    if [[ $# -gt 2 ]]; then
+        warning+="$(printf '\n    %s' "${@:3}")"
+    fi
+    printf '%s\n' "$warning"
+    WARNINGS+=("$warning")
 }
 
 log_error() {
@@ -165,7 +175,7 @@ make_parent_dir() {
     done
     run_cmd mkdir -p "$parent"
     if [[ ${#new_user_dirs[@]} -gt 0 ]]; then
-        run_cmd chown "$CURRENT_USER" "${new_user_dirs[@]}"
+        run_cmd chown "$CURRENT_USER:" "${new_user_dirs[@]}"
     fi
 }
 
@@ -190,7 +200,7 @@ write_file() {
     make_parent_dir "$target"
     printf '%s\n' "$content" > "$target"
     if [[ -n "$CURRENT_HOME" && "$target" == "$CURRENT_HOME/"* ]]; then
-        chown "$CURRENT_USER" "$target"
+        chown "$CURRENT_USER:" "$target"
     fi
 }
 
@@ -327,8 +337,24 @@ packages_available() {
     done
 }
 
+# runsvdir starts a new service within seconds, and a login manager would then cover this
+# terminal before the summary. runsv only looks for "down" when it starts, so a file that is
+# there just then makes the service wait for the next boot.
+link_service_for_next_boot() (
+    # If the file stayed, the service would never start. A second signal must not stop the cleanup.
+    trap 'trap "" HUP INT TERM; rm -f -- "$1/down"' EXIT
+    trap 'exit 1' HUP TERM # Without this, closing the terminal sometimes left the file.
+    touch "$1/down"
+    ln -s "$1" "$2" || exit 1
+    for _ in {1..20}; do
+        if sv status "$2" >/dev/null 2>&1; then break; fi
+        sleep 0.5
+    done
+)
+
+# "next-boot" as the second argument does not start the service until then.
 enable_service_if_exists() {
-    local svc="$1"
+    local svc="$1" start="${2:-now}"
     local source_path="$SV_DIR/$svc"
     local link_path="$SERVICE_DIR/$svc"
 
@@ -346,7 +372,11 @@ enable_service_if_exists() {
         fi
     else
         run_cmd mkdir -p "$SERVICE_DIR" || return 1
-        run_cmd ln -s "$source_path" "$link_path" || return 1
+        if [[ "$start" == next-boot && ! -e "$source_path/down" ]]; then
+            run_cmd link_service_for_next_boot "$source_path" "$link_path" || return 1
+        else
+            run_cmd ln -s "$source_path" "$link_path" || return 1
+        fi
     fi
 
     if [[ -e "$source_path/down" ]]; then
@@ -1102,7 +1132,7 @@ turnstile_rundir_disabled() {
 }
 
 configure_session_management() {
-    local elogind_installed=false elogind_enabled=false
+    local elogind_installed=false elogind_enabled=false elogind_chosen=false
     local seatd_enabled=false turnstile_enabled=false
     if xbps-query -p pkgver elogind >/dev/null 2>&1; then elogind_installed=true; fi
     if service_enabled elogind; then elogind_enabled=true; fi
@@ -1111,16 +1141,20 @@ configure_session_management() {
     log_info "→ Session state: elogind installed=$elogind_installed, elogind enabled=$elogind_enabled, seatd enabled=$seatd_enabled, turnstiled enabled=$turnstile_enabled" \
         "→ Gestión de sesiones: elogind instalado=$elogind_installed, elogind activado=$elogind_enabled, seatd activado=$seatd_enabled, turnstiled activado=$turnstile_enabled"
 
+    # elogind works without its service. Then its WirePlumber integration, which is installed
+    # below, tells a system that uses it from one where it is merely installed.
+    if $elogind_enabled || xbps-query -p pkgver wireplumber-elogind >/dev/null 2>&1; then elogind_chosen=true; fi
+
     # turnstile can coexist with elogind, but only one should manage the rundir.
     # SDDM's service starts elogind if it is installed, even when it is not enabled.
-    if $turnstile_enabled && { $elogind_enabled || $WANTS_KDE || { $elogind_installed && [[ "$GREETER" == sddm ]]; }; }; then
+    if $turnstile_enabled && { $elogind_chosen || $WANTS_KDE || { $elogind_installed && [[ "$GREETER" == sddm ]]; }; }; then
         if turnstile_rundir_disabled; then
             log_info "→ turnstile manage_rundir=no confirmed in $TURNSTILE_CONF; configuration preserved" \
                 "→ turnstile tiene manage_rundir=no en $TURNSTILE_CONF; se conserva la configuración"
         else
             log_warn "→ elogind + turnstile: cannot confirm manage_rundir=no in $TURNSTILE_CONF; runtime directories may conflict. Configuration and services preserved; review it before logging in." \
                 "→ elogind + turnstile: no se puede confirmar manage_rundir=no en $TURNSTILE_CONF; puede haber un conflicto con los directorios de ejecución. Se conservan la configuración y los servicios; revísalo antes de iniciar sesión."
-            if ! $elogind_enabled && $WANTS_KDE; then
+            if ! $elogind_chosen && $WANTS_KDE; then
                 log_error "→ KDE needs elogind; enabling it alongside turnstile requires manual reconciliation of manage_rundir before rerunning" \
                     "→ KDE necesita elogind; para activarlo junto a turnstile, pon antes manage_rundir=no a mano y vuelve a ejecutar el script"
                 exit 1
@@ -1128,7 +1162,7 @@ configure_session_management() {
         fi
     fi
 
-    if ! $elogind_enabled && ! $WANTS_KDE && { $seatd_enabled || $turnstile_enabled; }; then
+    if ! $elogind_chosen && ! $WANTS_KDE && { $seatd_enabled || $turnstile_enabled; }; then
         # Merely installing elogind does not select it over an existing stack.
         install_packages seatd turnstile
         SESSION_SERVICES=(seatd turnstiled)
@@ -1136,8 +1170,17 @@ configure_session_management() {
         add_user_group audio
         add_user_group video
     else
+        # Its service is left alone: PAM and the login managers start elogind through D-Bus,
+        # and once that happens the service would fail and restart forever.
         install_packages elogind wireplumber-elogind
-        SESSION_SERVICES=(elogind)
+        if $elogind_enabled && { [[ -n "$GREETER" ]] || enabled_login_manager >/dev/null; }; then
+            log_warn "→ The elogind service is enabled, but the login screen already starts elogind. If the consoles fill with elogind messages, remove it and reboot: sudo rm $SERVICE_DIR/elogind" \
+                "→ El servicio elogind está activado, pero la pantalla de inicio de sesión ya arranca elogind. Si las consolas se llenan de avisos de elogind, quítalo y reinicia: sudo rm $SERVICE_DIR/elogind"
+        fi
+        if service_enabled acpid; then
+            log_warn "→ acpid also handles the lid and the power button, so a laptop may suspend twice. To leave them to elogind: sudo rm $SERVICE_DIR/acpid" \
+                "→ acpid también gestiona la tapa y el botón de encendido, así que un portátil puede suspenderse dos veces. Para dejárselos a elogind: sudo rm $SERVICE_DIR/acpid"
+        fi
         if $seatd_enabled; then
             log_info "→ Existing seatd preserved; it manages seats separately from turnstile session/runtime management" \
                 "→ Se conserva seatd; gestiona los seats aparte de las sesiones de turnstile"
@@ -1160,8 +1203,8 @@ configure_pipewire() {
                 "→ Se conserva tu configuración de PipeWire: $source; revisa a mano cómo arranca"
         fi
     done
-    link_if_absent "$EXAMPLES_DIR/wireplumber/10-wireplumber.conf" "$config_dir/pipewire/pipewire.conf.d/10-wireplumber.conf" "$CURRENT_USER"
-    link_if_absent "$EXAMPLES_DIR/pipewire/20-pipewire-pulse.conf" "$config_dir/pipewire/pipewire.conf.d/20-pipewire-pulse.conf" "$CURRENT_USER"
+    link_if_absent "$EXAMPLES_DIR/wireplumber/10-wireplumber.conf" "$config_dir/pipewire/pipewire.conf.d/10-wireplumber.conf" "$CURRENT_USER:"
+    link_if_absent "$EXAMPLES_DIR/pipewire/20-pipewire-pulse.conf" "$config_dir/pipewire/pipewire.conf.d/20-pipewire-pulse.conf" "$CURRENT_USER:"
     link_if_absent "$ALSA_SHARE_DIR/50-pipewire.conf" "$ALSA_CONF_DIR/50-pipewire.conf"
     link_if_absent "$ALSA_SHARE_DIR/99-pipewire-default.conf" "$ALSA_CONF_DIR/99-pipewire-default.conf"
     add_user_group bluetooth
@@ -1177,8 +1220,42 @@ configure_pipewire() {
                 "→ Ya hay un servicio global de audio, $source; pásalo a mano a la sesión de usuario; se omite el arranque automático"
         fi
     done
+    if $AUDIO_AUTOSTART; then
+        write_file "$PIPEWIRE_LAUNCHER" replace <<'EOF_PIPEWIRE'
+#!/bin/sh
+# Starts PipeWire with the desktop session. Written by void-desktop-setup.
+#
+# The PipeWire of a closed session can stay running. It has lost the D-Bus bus of that session,
+# and with it the sound devices, but it does not let another one start: stop it first.
+for pid in $(pgrep -u "$(id -u)" -x pipewire); do
+    bus="$(tr '\0' '\n' < "/proc/$pid/environ" | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=unix:path=\([^,]*\).*/\1/p')"
+    if [ -n "$bus" ] && [ ! -e "$bus" ]; then
+        kill "$pid"
+        tries=50
+        while [ "$tries" -gt 0 ] && kill -0 "$pid" 2>/dev/null; do
+            sleep 0.1
+            tries=$((tries - 1))
+        done
+    fi
+done
+exec pipewire
+EOF_PIPEWIRE
+        run_cmd chmod 755 "$PIPEWIRE_LAUNCHER"
+    fi
     if $WANTS_KDE && $AUDIO_AUTOSTART; then
-        link_if_absent "$APPLICATIONS_DIR/pipewire.desktop" "$config_dir/autostart/pipewire.desktop" "$CURRENT_USER"
+        local autostart="$config_dir/autostart/pipewire.desktop" mode=""
+        # Older versions linked the package's file, which does not use the launcher.
+        if [[ -L "$autostart" && "$(readlink "$autostart")" == "$APPLICATIONS_DIR/pipewire.desktop" ]]; then
+            run_cmd rm "$autostart"
+            mode=replace
+        fi
+        write_file "$autostart" "$mode" <<EOF_AUTOSTART
+[Desktop Entry]
+Type=Application
+Name=PipeWire
+Exec=$PIPEWIRE_LAUNCHER
+NoDisplay=true
+EOF_AUTOSTART
     fi
     log_info "→ PipeWire runs as the desktop user with WirePlumber and pipewire-pulse; requires a D-Bus session and XDG_RUNTIME_DIR" \
         "→ PipeWire funciona con tu usuario, junto a WirePlumber y pipewire-pulse; necesita una sesión D-Bus y XDG_RUNTIME_DIR"
@@ -1325,19 +1402,14 @@ configure_network() {
 enable_core_services() {
     log_step "[7/8] Enabling services..." "[7/8] Activando servicios..."
 
-    local services=(dbus "${SESSION_SERVICES[@]}" bluetoothd)
-
-    if $GREETER_CONFIGURED; then
-        services+=("$(greeter_service)")
-    fi
-
     # Audio daemons belong to the user session, never global runit services.
-    services+=(accounts-daemon)
-
     local svc
-    for svc in "${services[@]}"; do
+    for svc in dbus "${SESSION_SERVICES[@]}" bluetoothd; do
         enable_service_if_exists "$svc" || true
     done
+    if $GREETER_CONFIGURED; then
+        enable_service_if_exists "$(greeter_service)" next-boot || true
+    fi
 
     if [[ ${#ENABLED_SERVICES[@]} -gt 0 ]]; then
         log_ok "→ Enabled services: ${ENABLED_SERVICES[*]}" "→ Servicios activados: ${ENABLED_SERVICES[*]}"
@@ -1519,7 +1591,7 @@ install_wallpaper() {
             run_cmd cp "$SCRIPT_DIR/void-desktop-setup-default.jpg" "$wallpaper_path"
         fi
     else
-        log_warn "→ Local wallpaper not found; skipping copy" "→ No se encuentra el fondo local; no se copia"
+        log_info "→ Local wallpaper not found; skipping copy" "→ No se encuentra el fondo local; no se copia"
     fi
 
     if [[ -f "$wallpaper_path" ]] || { $DRY_RUN && [[ -f "$SCRIPT_DIR/void-desktop-setup-default.jpg" ]]; }; then
@@ -1755,14 +1827,29 @@ append_session_startup() {
     fi
 }
 
-# Existing configurations are never edited, so say what they need to start Noctalia.
+# Existing configurations are never edited: the user gets the lines that they lack. $3 starts
+# PipeWire in the configuration file $2 of the window manager $1.
+explain_kept_configuration() {
+    local name="$1" file="$2" line="$3"
+    log_info "→ Preserving existing $name configuration: $file" "→ Se conserva tu configuración de $name: $file"
+    if $AUDIO_AUTOSTART && ! grep -qsF "$PIPEWIRE_LAUNCHER" "$file"; then
+        log_warn "→ $file does not use the PipeWire launcher, so a session may have no sound. Start PipeWire with:" \
+            "→ $file no usa el lanzador de PipeWire, y alguna sesión puede quedarse sin sonido. Arranca PipeWire con:" "$line"
+    fi
+    if [[ "$name" == Sway ]] && ! grep -qs dbus-update-activation-environment "$file"; then
+        log_warn "→ $file does not pass its environment to D-Bus, which screen sharing and file dialogs need. Add:" \
+            "→ $file no pasa su entorno a D-Bus, y lo necesitan los diálogos de archivos y compartir pantalla. Añade:" \
+            'exec dbus-update-activation-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP=sway'
+    fi
+}
+
+# The same for Noctalia: say what the file needs to start it.
 explain_noctalia_startup() {
     local file="$1"
     shift
     if $WANTS_NOCTALIA && ! grep -qs noctalia "$file"; then
         log_warn "→ $file does not mention Noctalia. To start it with the session, set:" \
-            "→ $file no menciona Noctalia. Para arrancarlo con la sesión, pon:"
-        printf '    %s\n' "$@"
+            "→ $file no menciona Noctalia. Para arrancarlo con la sesión, pon:" "$@"
     fi
 }
 
@@ -1776,8 +1863,7 @@ explain_keyboard() {
         return 0
     fi
     log_warn "→ $file keeps its keyboard. For $KEYBOARD_NAME, set:" \
-        "→ $file conserva su teclado. Para $KEYBOARD_NAME, pon:"
-    printf '    %s\n' "${@:3}"
+        "→ $file conserva su teclado. Para $KEYBOARD_NAME, pon:" "${@:3}"
 }
 
 configure_shell_files() {
@@ -1787,8 +1873,7 @@ configure_shell_files() {
         local niri_dir="$CURRENT_HOME/.config/niri"
         local niri_cfg="$niri_dir/config.kdl"
         if [[ -e "$niri_cfg" || -L "$niri_cfg" ]]; then
-            log_warn "→ Preserving existing Niri configuration: $niri_cfg; ensure user-session PipeWire startup manually" \
-                "→ Se conserva tu configuración de Niri: $niri_cfg; comprueba a mano que arranca PipeWire"
+            explain_kept_configuration Niri "$niri_cfg" "spawn-at-startup \"$PIPEWIRE_LAUNCHER\""
             explain_noctalia_startup "$niri_cfg" 'spawn-at-startup "noctalia" "--daemon"'
             explain_keyboard "$niri_cfg" 'layout[[:space:]]+"' "layout \"$KEYBOARD\" // input > keyboard > xkb"
         else
@@ -1841,7 +1926,7 @@ EOF_NIRI
             fi
 
             if $AUDIO_AUTOSTART; then
-                append_session_startup "$niri_cfg" 'spawn-at-startup "pipewire"'
+                append_session_startup "$niri_cfg" "spawn-at-startup \"$PIPEWIRE_LAUNCHER\""
             fi
         fi
     fi
@@ -1849,8 +1934,7 @@ EOF_NIRI
     if $WANTS_SWAY; then
         local sway_cfg="$CURRENT_HOME/.config/sway/config"
         if [[ -e "$sway_cfg" || -L "$sway_cfg" ]]; then
-            log_warn "→ Preserving existing Sway configuration: $sway_cfg; ensure user-session PipeWire and D-Bus environment import manually" \
-                "→ Se conserva tu configuración de Sway: $sway_cfg; comprueba a mano que arranca PipeWire y pasa el entorno a D-Bus"
+            explain_kept_configuration Sway "$sway_cfg" "exec $PIPEWIRE_LAUNCHER"
             explain_noctalia_startup "$sway_cfg" 'exec noctalia' 'bar bar-0 mode invisible'
             explain_keyboard "$sway_cfg" 'xkb_layout[[:space:]]' "input type:keyboard xkb_layout $KEYBOARD"
         else
@@ -1863,7 +1947,7 @@ bindsym --no-warn \$mod+d exec fuzzel
 exec dbus-update-activation-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP=sway
 EOF_SWAY
             if $AUDIO_AUTOSTART; then
-                append_session_startup "$sway_cfg" 'exec pipewire'
+                append_session_startup "$sway_cfg" "exec $PIPEWIRE_LAUNCHER"
             fi
             if $WANTS_NOCTALIA; then
                 # Noctalia draws its own bar; hide the one defined in /etc/sway/config.
@@ -1876,14 +1960,13 @@ EOF_SWAY
         local umbriel_cfg="$CURRENT_HOME/.config/umbriel/config.toml"
         local umbriel_autostart=""
         if $AUDIO_AUTOSTART; then
-            umbriel_autostart='"pipewire"'
+            umbriel_autostart="\"$PIPEWIRE_LAUNCHER\""
         fi
         if $WANTS_NOCTALIA; then
             umbriel_autostart+="${umbriel_autostart:+, }\"noctalia\""
         fi
         if [[ -e "$umbriel_cfg" || -L "$umbriel_cfg" ]]; then
-            log_warn "→ Preserving existing Umbriel configuration: $umbriel_cfg; ensure user-session PipeWire startup manually" \
-                "→ Se conserva tu configuración de Umbriel: $umbriel_cfg; comprueba a mano que arranca PipeWire"
+            explain_kept_configuration Umbriel "$umbriel_cfg" "autostart = [$umbriel_autostart] # [general]"
             explain_noctalia_startup "$umbriel_cfg" "autostart = [$umbriel_autostart] # [general]"
             explain_keyboard "$umbriel_cfg" 'layout[[:space:]]*=' "layout = \"$KEYBOARD\" # [input.keyboard]"
         else
@@ -1937,7 +2020,7 @@ print_summary() {
     echo ""
 
     log_info "Features included:" "Características incluidas:"
-    say "  ✓ GPU driver step completed; review warnings" "  ✓ Paso de drivers de GPU completado; revisa los avisos"
+    say "  ✓ GPU driver step completed" "  ✓ Paso de drivers de GPU completado"
 
     local selected
     selected="$(text "selected" "elegido")"
@@ -1961,8 +2044,8 @@ print_summary() {
     if $GREETER_CONFIGURED; then
         say "  ✓ $(greeter_name) configured" "  ✓ $(greeter_name) configurado"
     elif [[ -n "$GREETER" ]]; then
-        say "  ⚠ $(greeter_name) is installed but not active; review the warnings above" \
-            "  ⚠ $(greeter_name) está instalado pero no activo; revisa los avisos anteriores"
+        say "  ⚠ $(greeter_name) is installed but not active; review the warnings" \
+            "  ⚠ $(greeter_name) está instalado pero no activo; revisa los avisos"
     fi
 
     if [[ -n "$NVIDIA_DRIVER" && "$NVIDIA_DRIVER" != nvidia390 ]]; then
@@ -1978,16 +2061,18 @@ print_summary() {
         say "  ✓ NetworkManager selected; conflicting runit services disabled only with consent" \
             "  ✓ NetworkManager elegido; los servicios en conflicto solo se desactivan con tu permiso"
     fi
-    if [[ ${#SKIPPED_SERVICES[@]} -gt 0 ]]; then
-        say "  ⚠ Services skipped (missing): ${SKIPPED_SERVICES[*]}" "  ⚠ Servicios omitidos (faltan): ${SKIPPED_SERVICES[*]}"
+
+    if [[ ${#WARNINGS[@]} -gt 0 ]]; then
+        echo ""
+        log_step "Warnings to review:" "Avisos que debes revisar:"
+        printf '  %s\n' "${WARNINGS[@]//$'\n'/$'\n'  }"
     fi
 
     echo ""
     log_step "Next steps:" "Próximos pasos:"
     say "  1. Reboot: sudo reboot" "  1. Reinicia: sudo reboot"
 
-    say "  Audio: wpctl status; pactl info (pulseaudio-utils). Review warnings about preserved configurations." \
-        "  Audio: wpctl status; pactl info (pulseaudio-utils). Revisa los avisos sobre configuraciones conservadas."
+    echo "  Audio: wpctl status; pactl info (pulseaudio-utils)"
     local login key=""
     if $GREETER_CONFIGURED; then
         login="$(greeter_name)"
@@ -2032,6 +2117,7 @@ main() {
     ask_desktops
     ask_network
     confirm_installation
+    WARNINGS=() # The ones about the questions are already answered.
 
     prepare_repository
     install_gpu_drivers
