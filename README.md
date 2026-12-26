@@ -14,8 +14,10 @@ Minimal, interactive post-installation script for Void Linux. Choose the window 
 - An interactive terminal (`/dev/tty`), including for dry runs and confirmations.
 - Current XBPS on older installation images (`sudo xbps-install -Su xbps` if XBPS requests an update), then a full system update with `sudo xbps-install -Su` before installing the desktop.
 - Review the script before running it. Configuration and network migrations may need manual reconciliation.
+- `git` or `curl`, depending on how you install. A new Void system has neither, so the first command below adds it.
 
 ```bash
+sudo xbps-install -S git
 git clone https://github.com/SirOtter0/void-desktop-setup.git
 cd void-desktop-setup
 sudo ./void-desktop-setup.sh
@@ -24,6 +26,7 @@ sudo ./void-desktop-setup.sh
 Quick installation remains available:
 
 ```bash
+sudo xbps-install -S curl
 curl -sL https://raw.githubusercontent.com/SirOtter0/void-desktop-setup/main/void-desktop-setup.sh | sudo bash
 ```
 
@@ -64,6 +67,8 @@ Summary
 
 In yes/no questions Enter means no, and `y` or `s` (also `yes`, `si`, `sí`) means yes. Cancelling installs nothing and exits with status 1. The only package that can be installed before this point is `pciutils`, when `lspci` is missing, because it is needed to detect the GPU. After you confirm, the only question left is whether to trust the key of the added repository; XBPS asks it before any download.
 
+When it finishes, the script lists every warning again, with the lines or commands to copy, because a text console cannot scroll back to them.
+
 ### Keyboard
 
 One answer sets the keyboard everywhere you type:
@@ -77,11 +82,39 @@ One answer sets the keyboard everywhere you type:
 
 Enter takes the keyboard the console already uses. If none is set, or it is the US one, the script's language decides: Spanish (Spain) or English (US).
 
-What you already had is kept: existing desktop configurations, a layout set in other Xorg files, and a console keymap that is not one of these keyboards. The script says what it keeps and, except for Xorg, which line sets the keyboard you chose. If your keyboard is not in the list, choose the closest one and then change the layout in those files. To change it later, run the script again: it updates the login screen and the console.
+What you already had is kept: existing desktop configurations, a layout set in other Xorg files, and a console keymap that is not one of these keyboards. The script says what it keeps and, except for Xorg, which line sets the keyboard you chose. If your keyboard is not in the list, choose the closest one and then change the layout in those files and, in Niri, the [shortcuts](#niri-shortcuts) with symbols. To change it later, run the script again: it updates the login screen and the console.
 
-A `[keyboard]` layout in Noctalia Greeter's `greeter.toml` takes precedence over the Xorg file.
+A `[keyboard]` layout in Noctalia Greeter's `greeter.toml` takes precedence over the Xorg file. SDDM shows `us` until you press a key, even though it already uses the keyboard you chose.
 
 With another keyboard, the symbols in your password may be on other keys. That includes the passphrase of an encrypted disk if you use mkinitcpio with its `keymap` hook, which reads `KEYMAP` from `/etc/rc.conf` when it generates the initramfs. dracut, Void's default, does not read that file.
+
+### Niri shortcuts
+
+New Niri configurations have the shortcuts of [Niri's default one](https://niri-wm.github.io/niri/Getting-Started.html#main-default-hotkeys), written for the keyboard you choose. The ones whose program the script does not install, such as the screen locker, are left out. `Mod` is the Super (Windows) key. These are the main ones:
+
+| Shortcut | What it does |
+| --- | --- |
+| `Mod+?` | Shows the list of main shortcuts |
+| `Mod+Return` | Opens the terminal (Kitty) |
+| `Mod+D` or `Mod+Shift+E` | Opens the launcher (Fuzzel) |
+| `Mod+Q` | Closes the window |
+| `Mod` + arrows | Goes to another window; with `Ctrl` as well, moves the window |
+| `Mod+1` to `Mod+9`, `Mod+Page Up`, `Mod+Page Down` | Goes to another workspace; with `Ctrl` as well, takes the window there |
+| `Mod+O` | Shows all windows and workspaces |
+| `Mod+[`, `Mod+]` | Puts the window in the column on that side, or takes it out of the one it shares |
+| `Mod+-`, `Mod++`, `Mod+R` | Changes the width |
+| `Mod+F`, `Mod+Shift+F` | Full width, full screen |
+| `Mod+V` | Makes the window float, or puts it back |
+| `Print` | Takes a screenshot |
+| `Ctrl+Alt+Delete` | Leaves Niri, after confirming with Enter |
+
+Type the symbols as usual on your keyboard: on a Spanish one, `Mod+[` is `Mod`, `AltGr` and the key to the right of P. Niri's list calls AltGr `Mod5`. On a French keyboard, the numbers do not need Shift, and `Mod+)` replaces `Mod+-`, which shares its key with the 6.
+
+In Niri's default configuration, `Mod+Shift+E` also leaves Niri. Here it opens the launcher, as in the Umbriel configuration.
+
+With Noctalia, the volume, microphone, media and brightness keys go through it. Without it, the volume and microphone keys use `wpctl`, and the media and brightness keys do nothing.
+
+An existing configuration is kept. If it has no shortcuts to move between windows, like the ones written by earlier versions, the script shows a command that renames it: run that command and then the script again.
 
 ### Greeter
 
@@ -149,7 +182,9 @@ PipeWire, WirePlumber and pipewire-pulse run **in the user session**, never as n
 
 PipeWire then launches WirePlumber and its PulseAudio interface in the documented order. Applications using PulseAudio or ALSA have their respective interfaces prepared.
 
-Plasma receives `~/.config/autostart/pipewire.desktop` linked to the packaged desktop file. New Niri configurations use `spawn-at-startup "pipewire"`; new Sway configurations include `/etc/sway/config`, bind `Mod+Return` and `Mod+d` to the installed Kitty and Fuzzel (the default config expects foot and wmenu), start PipeWire and import the Wayland environment into the D-Bus activation environment; with Noctalia, they also start it and hide the bar of the default config. New Umbriel configurations include the packaged `/usr/share/umbriel/config.toml` and start PipeWire, and Noctalia when selected, through `autostart`. Existing compositor configurations are preserved with a reminder to integrate startup manually; if you add Noctalia later and a configuration does not mention it, the script prints the lines it needs.
+Every desktop starts PipeWire through `/usr/local/bin/void-desktop-pipewire`, which the script writes. When you close a session that you started on the console, its PipeWire keeps running. It has lost the D-Bus bus of that session, and with it the sound devices, but it does not let the next session start its own, which would leave that session without sound. The launcher stops that PipeWire first; it does not touch one whose session is still open.
+
+Plasma starts the launcher from a new `~/.config/autostart/pipewire.desktop`. New Niri configurations use `spawn-at-startup`; new Sway configurations include `/etc/sway/config`, bind `Mod+Return` and `Mod+d` to the installed Kitty and Fuzzel (the default config expects foot and wmenu), start the launcher and import the Wayland environment into the D-Bus activation environment; with Noctalia, they also start it and hide the bar of the default config. New Umbriel configurations include the packaged `/usr/share/umbriel/config.toml` and start the launcher, and Noctalia when selected, through `autostart`. Existing compositor configurations are preserved. When one lacks the launcher, the D-Bus import in Sway, or Noctalia if you add it later, the script prints the lines it needs.
 
 If `pulseaudio` is installed or a global audio service already exists, the script warns and skips adding automatic audio startup. Stop/remove PulseAudio and migrate global audio services manually before using PipeWire. Custom PipeWire configurations and conflicting links are preserved; reconcile their startup overrides manually. Missing required package examples also suppress automatic startup.
 
@@ -157,13 +192,15 @@ If `pulseaudio` is installed or a global audio service already exists, the scrip
 
 The default is `elogind` with `dbus` and `wireplumber-elogind`, providing seat access, login sessions and `XDG_RUNTIME_DIR` for Niri, Sway, Umbriel and Plasma. No additional seatd service or broad device-access groups are needed for this default.
 
-The script distinguishes an installed elogind package from enabled `elogind`, `seatd` and `turnstiled` services, and reports each state independently. Enabled means a runit entry exists; this does not prove that the daemon is running or managing the current session. Elogind can also be activated through D-Bus, so inspect the live session separately when necessary.
+elogind runs without its own service: Void's PAM files and login managers start it through D-Bus. With the service enabled as well, it would find elogind already running, fail and restart forever, filling the consoles with messages. Earlier versions of this script enabled it; the script keeps an enabled service and tells you how to remove it if that happens. It also tells you when `acpid` is enabled, as Void's installer can leave it: both react to the lid and the power button, so a laptop may suspend twice.
 
-For Niri/Sway/Umbriel, an existing enabled seatd/turnstile stack is retained when the elogind service is not enabled, **even if the elogind package is installed**. Missing components are installed and enabled, and the user receives `_seatd`, `audio` and `video` membership. Seatd handles seats; turnstile supplies runtime directories and session management. If elogind and seatd are already enabled, both are preserved and `_seatd` membership is prepared; no extra turnstile service is added.
+The script distinguishes an installed elogind package from enabled `elogind`, `seatd` and `turnstiled` services, and reports each state independently. Enabled means a runit entry exists; this does not prove that the daemon is running or managing the current session. Elogind is normally started through D-Bus, so inspect the live session separately when necessary.
 
-The current Void Handbook permits turnstile with or without elogind. When both services are enabled, the script checks `/etc/turnstile/turnstiled.conf` for an unambiguous `manage_rundir = no`, leaving runtime-directory management to elogind. It never edits that file or removes/restarts existing session services. Missing/unreadable configuration, duplicate assignments, invalid values or oversized lines produce a clear warning; an already enabled combination is preserved without aborting. The check requires one explicit `no` assignment (case-sensitive, allowing surrounding whitespace); a commented-out setting or `no # comment` is not confirmation. Inspect whether the running daemon has loaded the configuration before logging in again. This coexistence is supported currently and may change in future Void releases.
+For Niri/Sway/Umbriel, an existing enabled seatd/turnstile stack is retained unless elogind is already in use: its service is enabled, or `wireplumber-elogind`, which this script installs with it, is present. **The elogind package alone does not count.** Missing components are installed and enabled, and the user receives `_seatd`, `audio` and `video` membership. Seatd handles seats; turnstile supplies runtime directories and session management. If elogind is in use and seatd is enabled, both are preserved and `_seatd` membership is prepared; no extra turnstile service is added.
 
-KDE uses elogind. An existing seatd service is preserved because seat management is separate. If turnstile is enabled and elogind would need enabling, the script requires the same confirmed `manage_rundir = no` before introducing elogind; otherwise it warns and stops before installing KDE or changing session services, for manual reconciliation. An installed elogind package alone never triggers that stop. With both services already enabled, KDE installation continues while reporting any uncertain/conflicting runtime configuration for manual correction. SDDM's service also starts an installed elogind, so choosing SDDM with turnstile enabled shows the same warning.
+The current Void Handbook permits turnstile with or without elogind. When turnstile is enabled and elogind is in use, the script checks `/etc/turnstile/turnstiled.conf` for an unambiguous `manage_rundir = no`, leaving runtime-directory management to elogind. It never edits that file or removes/restarts existing session services. Missing/unreadable configuration, duplicate assignments, invalid values or oversized lines produce a clear warning; an already enabled combination is preserved without aborting. The check requires one explicit `no` assignment (case-sensitive, allowing surrounding whitespace); a commented-out setting or `no # comment` is not confirmation. Inspect whether the running daemon has loaded the configuration before logging in again. This coexistence is supported currently and may change in future Void releases.
+
+KDE uses elogind. An existing seatd service is preserved because seat management is separate. If turnstile is enabled and elogind is not in use yet, the script requires the same confirmed `manage_rundir = no` before introducing elogind; otherwise it warns and stops before installing KDE or changing session services, for manual reconciliation. An installed elogind package alone never triggers that stop. If elogind is already in use, KDE installation continues while reporting any uncertain/conflicting runtime configuration for manual correction. SDDM's service also starts an installed elogind, so choosing SDDM with turnstile enabled shows the same warning.
 
 A graphical session needs a **user D-Bus bus** as well as `XDG_RUNTIME_DIR`. For a TTY session with elogind, use:
 
@@ -195,13 +232,13 @@ Downloads finish before migration. Only service symlinks are removed, after `sv 
 
 Conflict detection covers enabled entries in `/var/service`, not independently launched daemons, custom service names or scripts in `rc.local`. Check those manually. NetworkManager's D-Bus-managed supplicant is distinct from a separately enabled `wpa_supplicant` runit service. No existing connection settings are converted automatically.
 
-Other global services enabled when present are `dbus`, the chosen session manager, `bluetoothd`, `accounts-daemon`, and the service of the greeter you choose (`greetd` or `sddm`) once it is configured. Missing services, custom service entries and existing runit `down` flags are reported and preserved.
+Other global services enabled when present are `dbus`, `bluetoothd`, `seatd` and `turnstiled` if you already use them instead of elogind, and the service of the greeter you choose (`greetd` or `sddm`) once it is configured. The greeter waits for the next boot, so that it does not cover the terminal before the final summary. Missing services, custom service entries and existing runit `down` flags are reported and preserved.
 
 ### Configuration preservation and dry run
 
-Existing files, custom symlinks (including dangling links), wallpapers and service entries are preserved. The keyboard question changes only two files that may already exist: `/etc/rc.conf`, where it sets `KEYMAP`, and `00-keyboard.conf`, if the script wrote it. Identical files and expected symlinks are reused. New user configuration directories/files belong to the desktop user; existing trees are not recursively chowned. Installed packages are skipped. One backed-up migration is greetd's recognized, unmodified `agreety --cmd /bin/sh` default: when you choose Noctalia Greeter or tuigreet, it is backed up once as `config.toml.void-desktop-setup.bak` and its session is changed to that greeter. If a later run chooses the other one, only the command this script wrote is replaced. A configuration that already starts the chosen greeter is kept, along with your own options. The packaged virtual terminal (`vt = 7`) is kept, because Void's agetty services own tty1–tty6; the script warns when greetd shares a terminal with an enabled agetty, as with the `vt = 1` written by earlier versions. Any other custom greetd file, or an existing backup, prevents automatic migration, with a warning and no new greetd service activation.
+Existing files, custom symlinks (including dangling links), wallpapers and service entries are preserved. The keyboard question changes only two files that may already exist: `/etc/rc.conf`, where it sets `KEYMAP`, and `00-keyboard.conf`, if the script wrote it. In Plasma, the link that earlier versions created to start [PipeWire](#pipewire-and-bluetooth) is replaced by a file that uses the launcher. Identical files and expected symlinks are reused. New user configuration directories/files belong to the desktop user; existing trees are not recursively chowned. Installed packages are skipped. One backed-up migration is greetd's recognized, unmodified `agreety --cmd /bin/sh` default: when you choose Noctalia Greeter or tuigreet, it is backed up once as `config.toml.void-desktop-setup.bak` and its session is changed to that greeter. If a later run chooses the other one, only the command this script wrote is replaced. A configuration that already starts the chosen greeter is kept, along with your own options. The packaged virtual terminal (`vt = 7`) is kept, because Void's agetty services own tty1–tty6; the script warns when greetd shares a terminal with an enabled agetty, as with the `vt = 1` written by earlier versions. Any other custom greetd file, or an existing backup, prevents automatic migration, with a warning and no new greetd service activation.
 
-New Niri, Sway and Umbriel configurations use the [keyboard](#keyboard) you choose. Niri's is minimal, with the Kitty/Fuzzel shortcuts. Umbriel's adds `Mod+Shift+E` for Fuzzel to the packaged shortcuts, such as `Mod+Return` (Kitty), `Mod` alone (Noctalia launcher), `Mod+Q` (close window) and `Mod+Escape` (quit, after confirming with Enter). Without Noctalia, `Mod` alone opens Fuzzel and the volume keys use `wpctl`; the packaged media and brightness keys need Noctalia. In Niri, Noctalia starts with `noctalia --daemon` when its binary is available. Noctalia Greeter uses the installed `noctalia-greeter-session` wrapper, and both greetd greeters use an existing `_greeter` or `greeter` account. Noctalia Greeter's state directory and new `greeter.toml` are created with that account's ownership. Existing custom greeter settings remain untouched.
+New Niri, Sway and Umbriel configurations use the [keyboard](#keyboard) you choose. Niri's is minimal, with its [usual shortcuts](#niri-shortcuts). Umbriel's adds `Mod+Shift+E` for Fuzzel to the packaged shortcuts, such as `Mod+Return` (Kitty), `Mod` alone (Noctalia launcher), `Mod+Q` (close window) and `Mod+Escape` (quit, after confirming with Enter). Without Noctalia, `Mod` alone opens Fuzzel and the volume keys use `wpctl`; the packaged media and brightness keys need Noctalia. In Niri, Noctalia starts with `noctalia --daemon` when its binary is available. Noctalia Greeter uses the installed `noctalia-greeter-session` wrapper, and both greetd greeters use an existing `_greeter` or `greeter` account. Noctalia Greeter's state directory and new `greeter.toml` are created with that account's ownership. Existing custom greeter settings remain untouched.
 
 For a fresh Noctalia profile, the bundled JPEG is installed in `/usr/share/backgrounds/` and selected through `~/.config/noctalia/00-void-desktop-setup.toml`. Existing TOML, legacy `settings.json`, or GUI-managed `~/.local/state/noctalia/settings.toml` prevent profile seeding and are preserved. Noctalia Greeter receives the same image, with or without Noctalia, with `fill_mode = "crop"` and a complete Synced palette, required by Greeter 1.2.1. A comment-only packaged greeter file or the script's old minimal wallpaper settings can be upgraded once, with a `greeter.toml.void-desktop-setup.bak` backup; other settings and symlinks are preserved.
 
@@ -219,23 +256,33 @@ bash tests/mock-smoke-tests.sh
 shellcheck void-desktop-setup.sh tests/mock-smoke-tests.sh  # when installed
 ```
 
-The mock harness runs package, group and service commands as mocks, and real file operations only in temporary directories. Apply runs source the actual script and replace platform preflight checks; direct and stdin-fed dry runs exercise its normal entrypoint, including the executable bit and piped installation path. Scenarios cover Intel/AMD, multiple NVIDIA generations, unknown/mixed GPUs, window manager, environment and greeter combinations, both languages, every keyboard, invalid answers and cancellation, audio/Bluetooth/Vulkan, session alternatives, network consent/conflicts/failure, Noctalia consent/reuse, repository failures, custom files/links, repeated execution and dry-run snapshots. Input paths have timeouts so missing input cannot hang the suite.
+The mock harness runs package, group and service commands as mocks, and real file operations only in temporary directories. Apply runs source the actual script and replace platform preflight checks; direct and stdin-fed dry runs exercise its normal entrypoint, including the executable bit and piped installation path. Scenarios cover Intel/AMD, multiple NVIDIA generations, unknown/mixed GPUs, window manager, environment and greeter combinations, both languages, every keyboard and its Niri shortcuts, invalid answers and cancellation, audio/Bluetooth/Vulkan, session alternatives, network consent/conflicts/failure, Noctalia consent/reuse, repository failures, custom files/links, repeated execution and dry-run snapshots. Input paths have timeouts so missing input cannot hang the suite.
 
 The Niri + Noctalia path was installed in a Void live QEMU VM on 2026-10-04. On 2026-10-10, graphical greeter login, a Niri session with a user D-Bus bus, Noctalia, Kitty, and the bundled wallpaper in both the greeter and desktop were verified with KVM and VirtIO OpenGL. Generated configuration passed `niri validate` and `noctalia config validate`.
 
-Umbriel was checked on 2026-12-25, but not on Void: the generated configuration passed `umbriel config validate` (1.1.0), and in a QEMU VM with software rendering the packaged `start-umbriel` launched `pipewire` and Noctalia with a user D-Bus bus, applied the `es` layout and responded to the Kitty, Fuzzel, launcher and quit shortcuts; without Noctalia, the launcher and volume keys called Fuzzel and `wpctl`. Sway + Noctalia was also checked outside Void: headless Sway 1.12 started Noctalia 5.8.0 and hid its own bar. The questions, the summary and the repository setup (key accepted or declined, unreachable repository, cancelled) were checked on a real terminal with real XBPS and local signed test repositories.
+On 2026-12-25 and 2026-12-26 the script was run on Void installed to disk (x86_64 glibc), in QEMU VMs with software rendering. Each of these combinations was installed, restarted and used from its login screen:
 
-The three greeters were checked on 2026-12-25 in a QEMU VM that is not Void, with the files this script generates, Void's PAM files for greetd, and the real greetd 0.10.3, elogind, tuigreet 0.11.2, SDDM 0.21.0 on Xorg and Noctalia Greeter 1.7.3. All three logged in and started a session with a user D-Bus bus: real Sway from tuigreet, and the Niri and Umbriel launch commands with a stand-in for the compositor. tuigreet and SDDM listed the four sessions once each, powering off from tuigreet was authorized without a password, and the Spanish keyboard file the script creates worked in both graphical greeters, with a password that needs that layout.
+| Window manager and environment | Greeter | Also |
+| --- | --- | --- |
+| Niri, Sway and Umbriel + Noctalia | Noctalia Greeter | |
+| Sway | tuigreet | Latin American keyboard, messages in English |
+| KDE Plasma | SDDM | NetworkManager instead of dhcpcd |
+| Niri, Sway and Umbriel + Noctalia, and KDE Plasma | SDDM | NetworkManager instead of dhcpcd; installed with the previous version, then updated |
 
-The keyboard was also checked on 2026-12-25 outside Void: with the generated files, the real Sway 1.12 and KWin 6.8.4 gave applications the Spanish layout instead of the US one, and the nine keyboards loaded in libxkbcommon 1.13.2 and kbd 2.9.0, the versions Void packages.
+Every session had a user D-Bus bus, the sound card in `wpctl status`, portals that answered and the chosen keyboard. Each greeter listed every session once, accepted a password that needs that keyboard and came back after closing the session. The console keyboard and NetworkManager were still in place after a reboot, and a second run changed no files. The four desktops also started one after another from the console, without a greeter.
+
+In the first VM, a virtual keyboard pressed every [Niri shortcut](#niri-shortcuts) on each of the nine keyboards, and Niri 26.04 ran the right action every time. On the Spanish one, the effect of the shortcuts in that table and of the volume and microphone keys was checked too, with and without Noctalia for those keys.
+
+Checked outside Void, with the files the script generates: Umbriel without Noctalia in a QEMU VM, where the launcher and volume keys called Fuzzel and `wpctl`; the repository setup (key accepted or declined, unreachable repository, cancelled) with real XBPS and local signed test repositories; and the nine keyboards in libxkbcommon 1.13.2 and kbd 2.9.0, the versions Void packages.
 
 Remaining checks include:
 
-- XBPS availability for the target architecture/libc; NVIDIA DKMS against the actual kernel/headers, DRM/KMS and RTX 4060 Ti login. NVIDIA's nonfree packages are architecture/libc limited.
-- Installation of Umbriel, Sway + Noctalia, SDDM and tuigreet, and login from each greeter, on an installed Void system; the console keyboard after a reboot; Niri/Sway/Plasma login, seat permissions, D-Bus activation, runtime directories and portal file dialogs/screensharing.
-- `wpctl status`; `pactl info` (install `pulseaudio-utils` for `pactl`); ALSA application audio; Bluetooth pairing and headset playback/microphone/profile switching.
-- Network migration, Wi-Fi credentials, reconnect behavior and restart/reboot persistence, using a local console.
-- Third-party Noctalia package layout, greeter user/permissions and session entries after a reboot on an installed Void system.
+- Real GPUs: the Intel, AMD and NVIDIA drivers, NVIDIA DKMS against the actual kernel/headers, DRM/KMS and RTX 4060 Ti login. NVIDIA's nonfree packages are architecture/libc limited.
+- XBPS availability for other architectures and for musl.
+- Audible playback, ALSA applications, and Bluetooth pairing and headset playback/microphone/profile switching.
+- Wi-Fi with NetworkManager: credentials and reconnection.
+- The media and brightness keys: the VMs had no player and no display with adjustable brightness.
+- Screen sharing and file dialogs from real applications, and the lid and suspend on a laptop.
 
 Nouveau fallback does not remove existing NVIDIA packages/blacklists or guarantee Vulkan support. Legacy drivers may fail with current kernels and do not imply compatibility with every selected Wayland compositor. Preserved custom configuration can require manual integration even when the script completes.
 
@@ -249,7 +296,7 @@ Nouveau fallback does not remove existing NVIDIA packages/blacklists or guarante
 - Keyboard: Void Handbook, [rc.conf](https://docs.voidlinux.org/config/rc-files.html); [void-installer](https://github.com/void-linux/void-mklive/blob/master/installer.sh), which sets `KEYMAP` the same way; [KWin](https://github.com/KDE/kwin/blob/v6.8.4/src/xkb.cpp); initramfs keymap in [mkinitcpio](https://github.com/archlinux/mkinitcpio/blob/v41/install/keymap) and [dracut](https://github.com/dracut-ng/dracut-ng/blob/112/modules.d/20i18n/module-setup.sh).
 - Void Handbook: [XBPS repositories](https://docs.voidlinux.org/xbps/repositories/index.html), [configuration precedence / changing mirrors](https://docs.voidlinux.org/xbps/repositories/mirrors/changing.html).
 - Official [Void package templates](https://github.com/void-linux/void-packages/tree/818cc6ea4ef4b9667e430270adc1451874053e11/srcpkgs) checked for current package names/subpackages, services and examples.
-- Niri: [important software / portals](https://niri-wm.github.io/niri/Important-Software.html), [session startup](https://niri-wm.github.io/niri/Getting-Started.html), [portal defaults](https://github.com/niri-wm/niri/blob/main/resources/niri-portals.conf).
+- Niri: [important software / portals](https://niri-wm.github.io/niri/Important-Software.html), [session startup](https://niri-wm.github.io/niri/Getting-Started.html), [portal defaults](https://github.com/niri-wm/niri/blob/main/resources/niri-portals.conf), [default configuration](https://github.com/niri-wm/niri/blob/v26.04/resources/default-config.kdl) and [key bindings](https://niri-wm.github.io/niri/Configuration%3A-Key-Bindings.html); [Noctalia settings for Niri](https://github.com/noctalia-dev/noctalia/blob/main/docs/user/compositor-settings/niri.mdx).
 - Umbriel: [configuration](https://github.com/noctalia-dev/umbriel/blob/main/docs/user/configuration.md), [getting started](https://github.com/noctalia-dev/umbriel/blob/main/docs/user/getting-started.md) and [Noctalia settings for Umbriel](https://github.com/noctalia-dev/noctalia/blob/main/docs/user/compositor-settings/umbriel.mdx) and [for Sway](https://github.com/noctalia-dev/noctalia/blob/main/docs/user/compositor-settings/sway-scroll.mdx); [UniversalRepository](https://github.com/universalrepository/packages).
 - Turnstile: [configuration syntax](https://github.com/chimera-linux/turnstile/blob/v0.1.11/turnstiled.conf.in), [boolean parser](https://github.com/chimera-linux/turnstile/blob/v0.1.11/src/cfg_utils.cc), matching the version in Void's package template.
 
@@ -267,7 +314,10 @@ Script minimalista e interactivo de post-instalación de Void Linux. Eliges por 
 
 Necesitas Void Linux, internet, ejecución como root, un usuario de escritorio no-root y terminal interactiva (`/dev/tty`), también para simulaciones y confirmaciones. En imágenes antiguas, actualiza XBPS con `sudo xbps-install -Su xbps` si el gestor lo exige y después todo el sistema con `sudo xbps-install -Su` antes de instalar el escritorio. Revisa el script antes de ejecutarlo.
 
+Un Void recién instalado no trae `git` ni `curl`, así que la primera orden instala el que necesita cada método.
+
 ```bash
+sudo xbps-install -S git
 git clone https://github.com/SirOtter0/void-desktop-setup.git
 cd void-desktop-setup
 sudo ./void-desktop-setup.sh
@@ -276,6 +326,7 @@ sudo ./void-desktop-setup.sh
 También se mantiene la instalación rápida:
 
 ```bash
+sudo xbps-install -S curl
 curl -sL https://raw.githubusercontent.com/SirOtter0/void-desktop-setup/main/void-desktop-setup.sh | sudo bash
 ```
 
@@ -316,6 +367,8 @@ Resumen
 
 En las preguntas de sí o no, Enter significa no, y `s` o `y` (también `si`, `sí`, `yes`) significa sí. Al cancelar no se instala nada y el script termina con código 1. El único paquete que puede instalarse antes es `pciutils`, si falta `lspci`, porque hace falta para detectar la GPU. Tras confirmar, la única pregunta que queda es si confías en la clave del repositorio añadido; XBPS la hace antes de descargar nada.
 
+Al terminar, el script repite todos los avisos, con las líneas u órdenes que haya que copiar, porque en una consola de texto no se puede volver atrás para leerlos.
+
 ### Teclado
 
 Una sola respuesta pone el teclado en todos los sitios donde escribes:
@@ -329,11 +382,39 @@ Una sola respuesta pone el teclado en todos los sitios donde escribes:
 
 Enter toma el teclado que ya usa la consola. Si no hay ninguno configurado, o es el estadounidense, decide el idioma del script: español (España) o inglés (EE. UU.).
 
-Se conserva lo que ya tenías: las configuraciones de escritorio existentes, un teclado definido en otros archivos de Xorg y un mapa de consola que no sea uno de estos teclados. El script dice qué conserva y, salvo en Xorg, qué línea pone el teclado que has elegido. Si el tuyo no está en la lista, elige el más parecido y cambia después el código en esos archivos. Para cambiarlo más adelante, vuelve a ejecutar el script: actualiza la pantalla de inicio de sesión y la consola.
+Se conserva lo que ya tenías: las configuraciones de escritorio existentes, un teclado definido en otros archivos de Xorg y un mapa de consola que no sea uno de estos teclados. El script dice qué conserva y, salvo en Xorg, qué línea pone el teclado que has elegido. Si el tuyo no está en la lista, elige el más parecido y cambia después el código en esos archivos y, en Niri, los [atajos](#atajos-de-niri) con símbolos. Para cambiarlo más adelante, vuelve a ejecutar el script: actualiza la pantalla de inicio de sesión y la consola.
 
-Un teclado definido en `[keyboard]`, en el `greeter.toml` de Noctalia Greeter, tiene prioridad sobre el archivo de Xorg.
+Un teclado definido en `[keyboard]`, en el `greeter.toml` de Noctalia Greeter, tiene prioridad sobre el archivo de Xorg. SDDM muestra `us` hasta que pulsas una tecla, aunque ya usa el teclado que has elegido.
 
 Con otro teclado, los símbolos de tu contraseña pueden estar en otras teclas. Lo mismo ocurre con la clave de un disco cifrado si usas mkinitcpio con su hook `keymap`, que lee `KEYMAP` de `/etc/rc.conf` al generar el initramfs. dracut, el que Void trae por defecto, no lee ese archivo.
+
+### Atajos de Niri
+
+Las configuraciones nuevas de Niri traen los atajos de [su configuración de serie](https://niri-wm.github.io/niri/Getting-Started.html#main-default-hotkeys), escritos para el teclado que elijas. No están los que usan programas que el script no instala, como el bloqueo de pantalla. `Mod` es la tecla Super (Windows). Estos son los principales:
+
+| Atajo | Qué hace |
+| --- | --- |
+| `Mod+?` | Muestra la lista de los atajos principales |
+| `Mod+Return` | Abre la terminal (Kitty) |
+| `Mod+D` o `Mod+Shift+E` | Abre el lanzador (Fuzzel) |
+| `Mod+Q` | Cierra la ventana |
+| `Mod` + flechas | Va a otra ventana; si añades `Ctrl`, mueve la ventana |
+| De `Mod+1` a `Mod+9`, `Mod+Re Pág`, `Mod+Av Pág` | Va a otro espacio de trabajo; si añades `Ctrl`, lleva allí la ventana |
+| `Mod+O` | Muestra todas las ventanas y espacios de trabajo |
+| `Mod+[`, `Mod+]` | Mete la ventana en la columna de ese lado, o la saca de la que comparte |
+| `Mod+-`, `Mod++`, `Mod+R` | Cambia el ancho |
+| `Mod+F`, `Mod+Shift+F` | Todo el ancho, pantalla completa |
+| `Mod+V` | Hace flotar la ventana, o la devuelve a su sitio |
+| `Impr Pant` | Hace una captura de pantalla |
+| `Ctrl+Alt+Supr` | Sale de Niri, confirmando con Enter |
+
+Los símbolos se escriben como siempre en tu teclado: en uno español, `Mod+[` es `Mod`, `AltGr` y la tecla a la derecha de la P. La lista de Niri llama `Mod5` a AltGr. En un teclado francés, los números no necesitan Mayús, y `Mod+)` sustituye a `Mod+-`, que comparte tecla con el 6.
+
+En la configuración de serie de Niri, `Mod+Shift+E` también sirve para salir. Aquí abre el lanzador, como en la configuración de Umbriel.
+
+Con Noctalia, las teclas de volumen, micrófono, multimedia y brillo pasan por él. Sin Noctalia, las de volumen y micrófono usan `wpctl`, y las multimedia y de brillo no hacen nada.
+
+Una configuración que ya existe se conserva. Si no tiene atajos para moverte entre ventanas, como las que escribían las versiones anteriores, el script muestra una orden que le cambia el nombre: ejecútala y después vuelve a ejecutar el script.
 
 ### Pantalla de inicio de sesión (greeter)
 
@@ -401,7 +482,9 @@ PipeWire, WirePlumber y pipewire-pulse funcionan **en la sesión del usuario**; 
 
 PipeWire inicia WirePlumber y la interfaz PulseAudio en el orden recomendado. Quedan preparadas las interfaces para aplicaciones PulseAudio y ALSA.
 
-En Plasma se enlaza `~/.config/autostart/pipewire.desktop` al archivo del paquete. Las configuraciones nuevas de Niri usan `spawn-at-startup "pipewire"`. Las nuevas de Sway incluyen `/etc/sway/config`, asignan `Mod+Return` y `Mod+d` a Kitty y Fuzzel, que sí se instalan (la configuración original espera foot y wmenu), arrancan PipeWire e importan el entorno Wayland a D-Bus; con Noctalia, además lo arrancan y ocultan la barra de la configuración original. Las nuevas de Umbriel incluyen `/usr/share/umbriel/config.toml`, del paquete, y arrancan mediante `autostart` PipeWire y, si se ha elegido, Noctalia. Si ya hay configuración del compositor, se conserva y se avisa para integrar el arranque manualmente; si añades Noctalia más tarde y esa configuración no lo menciona, el script muestra las líneas que necesita.
+Todos los escritorios arrancan PipeWire con `/usr/local/bin/void-desktop-pipewire`, que escribe el script. Al cerrar una sesión iniciada en la consola, su PipeWire sigue en marcha. Ha perdido el bus D-Bus de esa sesión y, con él, los dispositivos de sonido, pero no deja que la siguiente sesión arranque el suyo, y esta se quedaría sin sonido. El lanzador detiene antes ese PipeWire; si su sesión sigue abierta, no lo toca.
+
+Plasma arranca el lanzador desde un `~/.config/autostart/pipewire.desktop` nuevo. Las configuraciones nuevas de Niri usan `spawn-at-startup`. Las nuevas de Sway incluyen `/etc/sway/config`, asignan `Mod+Return` y `Mod+d` a Kitty y Fuzzel, que sí se instalan (la configuración original espera foot y wmenu), arrancan el lanzador e importan el entorno Wayland a D-Bus; con Noctalia, además lo arrancan y ocultan la barra de la configuración original. Las nuevas de Umbriel incluyen `/usr/share/umbriel/config.toml`, del paquete, y arrancan mediante `autostart` el lanzador y, si se ha elegido, Noctalia. Si ya hay configuración del compositor, se conserva. Cuando le falta el lanzador, el paso del entorno a D-Bus en Sway, o Noctalia si lo añades más tarde, el script muestra las líneas que necesita.
 
 Si está instalado `pulseaudio` o existe un servicio global de audio, se avisa y se omite añadir arranque automático. Detén/desinstala PulseAudio y migra los servicios globales manualmente antes de usar PipeWire. Las configuraciones personalizadas y enlaces diferentes se conservan y pueden necesitar reconciliación. Si faltan los ejemplos de paquetes necesarios, también se omite el arranque automático.
 
@@ -409,13 +492,15 @@ Si está instalado `pulseaudio` o existe un servicio global de audio, se avisa y
 
 Por defecto se usan `elogind`, `dbus` y `wireplumber-elogind`: proporcionan acceso al seat, sesiones y `XDG_RUNTIME_DIR` para Niri, Sway, Umbriel y Plasma. No se añade seatd ni se necesitan grupos amplios de acceso a dispositivos en esta opción.
 
-El script distingue el paquete elogind instalado de los servicios `elogind`, `seatd` y `turnstiled` habilitados, e informa cada estado por separado. Habilitado significa que existe una entrada runit; no demuestra que el daemon esté ejecutándose ni gestionando la sesión actual. Elogind también puede activarse mediante D-Bus: revisa la sesión real cuando corresponda.
+elogind funciona sin su propio servicio: los archivos PAM de Void y los gestores de login lo arrancan por D-Bus. Con el servicio también activado, encontraría elogind ya en marcha, fallaría y se reiniciaría sin parar, llenando las consolas de avisos. Las versiones anteriores de este script lo activaban; si el servicio ya está activado, el script lo conserva y explica cómo quitarlo si eso ocurre. También avisa cuando `acpid` está activado, como puede dejarlo el instalador de Void: los dos responden a la tapa y al botón de encendido, así que un portátil puede suspenderse dos veces.
 
-Para Niri/Sway/Umbriel se conserva una pila seatd/turnstile habilitada cuando el servicio elogind no lo está, **aunque el paquete elogind esté instalado**. Se instalan/activan los componentes que falten y se añade el usuario a `_seatd`, `audio` y `video`. Seatd gestiona seats; turnstile proporciona directorios de runtime y sesiones. Si elogind y seatd ya están habilitados, se conservan ambos y se prepara el grupo `_seatd`; no se añade otro servicio turnstile.
+El script distingue el paquete elogind instalado de los servicios `elogind`, `seatd` y `turnstiled` habilitados, e informa cada estado por separado. Habilitado significa que existe una entrada runit; no demuestra que el daemon esté ejecutándose ni gestionando la sesión actual. Elogind normalmente arranca mediante D-Bus: revisa la sesión real cuando corresponda.
 
-El Handbook actual permite turnstile con o sin elogind. Si ambos servicios están habilitados, se comprueba `/etc/turnstile/turnstiled.conf` buscando un `manage_rundir = no` inequívoco, dejando la gestión del runtime a elogind. Nunca se modifica ese archivo ni se eliminan/reinician servicios de sesión existentes. Configuración ausente/no legible, asignaciones duplicadas, valores inválidos o líneas demasiado largas producen una advertencia clara: se conserva la combinación ya habilitada sin abortar. Se exige una única asignación explícita `no`, sensible a mayúsculas y permitiendo espacios; una línea comentada o `no # comentario` no confirma la opción. Verifica que el daemon haya cargado esa configuración antes de iniciar otra sesión. La coexistencia está admitida actualmente y puede cambiar en futuras versiones de Void.
+Para Niri/Sway/Umbriel se conserva una pila seatd/turnstile habilitada salvo que elogind ya esté en uso: su servicio está habilitado o está instalado `wireplumber-elogind`, que este script instala con él. **El paquete elogind por sí solo no cuenta.** Se instalan/activan los componentes que falten y se añade el usuario a `_seatd`, `audio` y `video`. Seatd gestiona seats; turnstile proporciona directorios de runtime y sesiones. Si elogind está en uso y seatd está habilitado, se conservan ambos y se prepara el grupo `_seatd`; no se añade otro servicio turnstile.
 
-KDE utiliza elogind. Se conserva seatd porque la gestión de seats es independiente. Si turnstile está habilitado y hay que habilitar elogind, se exige el mismo `manage_rundir = no` confirmado antes de introducir elogind; si no, se avisa y se detiene antes de instalar KDE o cambiar servicios de sesión para permitir una reconciliación manual. Tener el paquete elogind instalado no provoca esa detención por sí solo. Si ambos servicios ya están habilitados, continúa la instalación KDE, advirtiendo de cualquier configuración de runtime desconocida/conflictiva que deba corregirse manualmente. El servicio de SDDM también arranca elogind si está instalado, así que elegir SDDM con turnstile habilitado muestra el mismo aviso.
+El Handbook actual permite turnstile con o sin elogind. Si turnstile está habilitado y elogind está en uso, se comprueba `/etc/turnstile/turnstiled.conf` buscando un `manage_rundir = no` inequívoco, dejando la gestión del runtime a elogind. Nunca se modifica ese archivo ni se eliminan/reinician servicios de sesión existentes. Configuración ausente/no legible, asignaciones duplicadas, valores inválidos o líneas demasiado largas producen una advertencia clara: se conserva la combinación ya habilitada sin abortar. Se exige una única asignación explícita `no`, sensible a mayúsculas y permitiendo espacios; una línea comentada o `no # comentario` no confirma la opción. Verifica que el daemon haya cargado esa configuración antes de iniciar otra sesión. La coexistencia está admitida actualmente y puede cambiar en futuras versiones de Void.
+
+KDE utiliza elogind. Se conserva seatd porque la gestión de seats es independiente. Si turnstile está habilitado y elogind aún no está en uso, se exige el mismo `manage_rundir = no` confirmado antes de introducir elogind; si no, se avisa y se detiene antes de instalar KDE o cambiar servicios de sesión para permitir una reconciliación manual. Tener el paquete elogind instalado no provoca esa detención por sí solo. Si elogind ya está en uso, continúa la instalación KDE, advirtiendo de cualquier configuración de runtime desconocida/conflictiva que deba corregirse manualmente. El servicio de SDDM también arranca elogind si está instalado, así que elegir SDDM con turnstile habilitado muestra el mismo aviso.
 
 La sesión gráfica necesita **D-Bus de usuario** y `XDG_RUNTIME_DIR`. Desde una TTY con elogind:
 
@@ -447,13 +532,13 @@ Las descargas terminan antes de migrar. Solo se eliminan enlaces de servicio tra
 
 La detección cubre `/var/service`: no detecta daemons lanzados por separado, nombres de servicio personalizados ni scripts de `rc.local`. Revísalos manualmente. El supplicant gestionado por NetworkManager vía D-Bus es distinto de un servicio runit `wpa_supplicant` independiente. No se convierten automáticamente credenciales/configuraciones de conexión.
 
-Los demás servicios globales son `dbus`, el gestor de sesiones elegido, `bluetoothd`, `accounts-daemon` y el servicio del greeter que elijas (`greetd` o `sddm`), una vez configurado. Se informan y conservan servicios ausentes, entradas personalizadas y archivos runit `down` existentes.
+Los demás servicios globales son `dbus`, `bluetoothd`, `seatd` y `turnstiled` si ya los usas en lugar de elogind, y el servicio del greeter que elijas (`greetd` o `sddm`), una vez configurado. El greeter espera al siguiente arranque, para no tapar la terminal antes del resumen final. Se informan y conservan servicios ausentes, entradas personalizadas y archivos runit `down` existentes.
 
 ### Preservación, idempotencia y simulación
 
-Se conservan archivos, enlaces personalizados (incluidos los rotos), wallpapers y entradas de servicio. La pregunta del teclado solo cambia dos archivos que pueden existir ya: `/etc/rc.conf`, donde pone `KEYMAP`, y `00-keyboard.conf`, si lo escribió el script. Los archivos idénticos y enlaces esperados se reutilizan. Los nuevos archivos/directorios de usuario pertenecen al usuario de escritorio; no se hace `chown` recursivo de árboles existentes. Se omiten paquetes ya instalados. Una migración con copia de respaldo es la configuración predeterminada reconocible de greetd (`agreety --cmd /bin/sh`): al elegir Noctalia Greeter o tuigreet, se guarda una copia única `config.toml.void-desktop-setup.bak` y se cambia su sesión a ese greeter. Si en otra ejecución eliges el otro, solo se sustituye la orden que escribió el script. Una configuración que ya arranca el greeter elegido se conserva, con tus propias opciones. Se mantiene la terminal virtual del paquete (`vt = 7`), porque los servicios agetty de Void ocupan tty1–tty6; se avisa si greetd comparte terminal con un agetty activado, como ocurre con el `vt = 1` que escribían versiones anteriores. Cualquier otra configuración personalizada, o una copia ya existente, impide la migración automática; se avisa y no se activa un servicio greetd nuevo.
+Se conservan archivos, enlaces personalizados (incluidos los rotos), wallpapers y entradas de servicio. La pregunta del teclado solo cambia dos archivos que pueden existir ya: `/etc/rc.conf`, donde pone `KEYMAP`, y `00-keyboard.conf`, si lo escribió el script. En Plasma, el enlace que creaban las versiones anteriores para arrancar [PipeWire](#pipewire-y-bluetooth) se sustituye por un archivo que usa el lanzador. Los archivos idénticos y enlaces esperados se reutilizan. Los nuevos archivos/directorios de usuario pertenecen al usuario de escritorio; no se hace `chown` recursivo de árboles existentes. Se omiten paquetes ya instalados. Una migración con copia de respaldo es la configuración predeterminada reconocible de greetd (`agreety --cmd /bin/sh`): al elegir Noctalia Greeter o tuigreet, se guarda una copia única `config.toml.void-desktop-setup.bak` y se cambia su sesión a ese greeter. Si en otra ejecución eliges el otro, solo se sustituye la orden que escribió el script. Una configuración que ya arranca el greeter elegido se conserva, con tus propias opciones. Se mantiene la terminal virtual del paquete (`vt = 7`), porque los servicios agetty de Void ocupan tty1–tty6; se avisa si greetd comparte terminal con un agetty activado, como ocurre con el `vt = 1` que escribían versiones anteriores. Cualquier otra configuración personalizada, o una copia ya existente, impide la migración automática; se avisa y no se activa un servicio greetd nuevo.
 
-Las configuraciones nuevas de Niri, Sway y Umbriel usan el [teclado](#teclado) que elijas. La de Niri es mínima, con los atajos Kitty/Fuzzel. La de Umbriel añade `Mod+Shift+E` para Fuzzel a los atajos del paquete, como `Mod+Return` (Kitty), `Mod` solo (lanzador de Noctalia), `Mod+Q` (cerrar ventana) y `Mod+Escape` (salir, confirmando con Enter). Sin Noctalia, al pulsar únicamente `Mod` se abre Fuzzel y las teclas de volumen usan `wpctl`; las teclas multimedia y de brillo del paquete necesitan Noctalia. En Niri, Noctalia arranca con `noctalia --daemon` si existe el binario. Noctalia Greeter utiliza `noctalia-greeter-session`, y los dos greeters de greetd usan una cuenta `_greeter` o `greeter` existente. El directorio de estado de Noctalia Greeter y el nuevo `greeter.toml` se crean con esa cuenta como propietaria; las configuraciones personalizadas se conservan.
+Las configuraciones nuevas de Niri, Sway y Umbriel usan el [teclado](#teclado) que elijas. La de Niri es mínima, con sus [atajos habituales](#atajos-de-niri). La de Umbriel añade `Mod+Shift+E` para Fuzzel a los atajos del paquete, como `Mod+Return` (Kitty), `Mod` solo (lanzador de Noctalia), `Mod+Q` (cerrar ventana) y `Mod+Escape` (salir, confirmando con Enter). Sin Noctalia, al pulsar únicamente `Mod` se abre Fuzzel y las teclas de volumen usan `wpctl`; las teclas multimedia y de brillo del paquete necesitan Noctalia. En Niri, Noctalia arranca con `noctalia --daemon` si existe el binario. Noctalia Greeter utiliza `noctalia-greeter-session`, y los dos greeters de greetd usan una cuenta `_greeter` o `greeter` existente. El directorio de estado de Noctalia Greeter y el nuevo `greeter.toml` se crean con esa cuenta como propietaria; las configuraciones personalizadas se conservan.
 
 Para un perfil nuevo de Noctalia, se instala el JPEG incluido en `/usr/share/backgrounds/` y se selecciona mediante `~/.config/noctalia/00-void-desktop-setup.toml`. Si ya hay archivos TOML, el antiguo `settings.json` o ajustes de la interfaz en `~/.local/state/noctalia/settings.toml`, se conservan y no se añade esa configuración. Noctalia Greeter recibe la misma imagen, con o sin Noctalia, con `fill_mode = "crop"` y una paleta Synced completa, necesaria en Greeter 1.2.1. Un archivo del paquete con solo comentarios o la configuración mínima del fondo generada por versiones anteriores del script se actualizan una vez, con copia `greeter.toml.void-desktop-setup.bak`; otras configuraciones y enlaces se conservan.
 
@@ -471,23 +556,33 @@ bash tests/mock-smoke-tests.sh
 shellcheck void-desktop-setup.sh tests/mock-smoke-tests.sh  # si está instalado
 ```
 
-El harness simula paquetes, grupos y servicios; las operaciones reales de archivos quedan en directorios temporales. Las ejecuciones de aplicación cargan el script real y sustituyen las comprobaciones de plataforma; los dry runs directos y por entrada estándar prueban la entrada normal, incluido el permiso de ejecución y la instalación canalizada. Se cubren Intel/AMD, generaciones NVIDIA, GPU desconocidas/mezcladas, combinaciones de gestor de ventanas, entorno y greeter, los dos idiomas, todos los teclados, respuestas no válidas y cancelación, audio/Bluetooth/Vulkan, alternativas de sesión, red/conflictos/consentimiento/fallos, Noctalia, fallos del repositorio, configuraciones/enlaces personalizados, segunda ejecución y snapshots de dry run. Las entradas tienen timeout para evitar bloqueos.
+El harness simula paquetes, grupos y servicios; las operaciones reales de archivos quedan en directorios temporales. Las ejecuciones de aplicación cargan el script real y sustituyen las comprobaciones de plataforma; los dry runs directos y por entrada estándar prueban la entrada normal, incluido el permiso de ejecución y la instalación canalizada. Se cubren Intel/AMD, generaciones NVIDIA, GPU desconocidas/mezcladas, combinaciones de gestor de ventanas, entorno y greeter, los dos idiomas, todos los teclados y sus atajos de Niri, respuestas no válidas y cancelación, audio/Bluetooth/Vulkan, alternativas de sesión, red/conflictos/consentimiento/fallos, Noctalia, fallos del repositorio, configuraciones/enlaces personalizados, segunda ejecución y snapshots de dry run. Las entradas tienen timeout para evitar bloqueos.
 
 La ruta Niri + Noctalia se instaló en una VM live de Void con QEMU el 2026-10-04. El 2026-10-10 se verificaron el acceso gráfico, la sesión Niri con D-Bus de usuario, Noctalia, Kitty y el fondo incluido tanto en el greeter como en el escritorio, con KVM y VirtIO OpenGL. La configuración generada pasó `niri validate` y `noctalia config validate`.
 
-Umbriel se comprobó el 2026-12-25, pero no en Void: la configuración generada pasó `umbriel config validate` (1.1.0) y, en una VM de QEMU con renderizado por software, el `start-umbriel` del paquete lanzó `pipewire` y Noctalia con un bus D-Bus de usuario, aplicó el teclado `es` y respondió a los atajos de Kitty, Fuzzel, lanzador y salir; sin Noctalia, el lanzador y las teclas de volumen llamaron a Fuzzel y `wpctl`. Sway + Noctalia también se comprobó fuera de Void: Sway 1.12, sin pantalla física, arrancó Noctalia 5.8.0 y ocultó su propia barra. Las preguntas, el resumen y la configuración del repositorio (clave aceptada o rechazada, repositorio inaccesible, cancelación) se comprobaron en un terminal real con XBPS real y repositorios locales firmados de prueba.
+El 2026-12-25 y el 2026-12-26 se ejecutó el script en Void instalado en disco (x86_64 glibc), en VM de QEMU con renderizado por software. Cada una de estas combinaciones se instaló, se reinició y se usó desde su pantalla de inicio de sesión:
 
-Los tres greeters se comprobaron el 2026-12-25 en una VM de QEMU que no es Void, con los archivos que genera este script, los archivos PAM de greetd de Void y los programas reales: greetd 0.10.3, elogind, tuigreet 0.11.2, SDDM 0.21.0 sobre Xorg y Noctalia Greeter 1.7.3. Los tres iniciaron sesión con un bus D-Bus de usuario: Sway real desde tuigreet, y las órdenes de inicio de Niri y Umbriel con un sustituto del compositor. tuigreet y SDDM mostraron las cuatro sesiones una sola vez, el apagado desde tuigreet se autorizó sin contraseña y el archivo de teclado español que crea el script funcionó en los dos greeters gráficos, con una contraseña que necesita ese teclado.
+| Gestor de ventanas y entorno | Greeter | Además |
+| --- | --- | --- |
+| Niri, Sway y Umbriel + Noctalia | Noctalia Greeter | |
+| Sway | tuigreet | Teclado latinoamericano, mensajes en inglés |
+| KDE Plasma | SDDM | NetworkManager en lugar de dhcpcd |
+| Niri, Sway y Umbriel + Noctalia, y KDE Plasma | SDDM | NetworkManager en lugar de dhcpcd; instalado con la versión anterior y después actualizado |
 
-El teclado también se comprobó el 2026-12-25 fuera de Void: con los archivos generados, Sway 1.12 y KWin 6.8.4 reales dieron a las aplicaciones el teclado español en lugar del estadounidense, y los nueve teclados cargaron en libxkbcommon 1.13.2 y kbd 2.9.0, las versiones de Void.
+Todas las sesiones tenían un bus D-Bus de usuario, la tarjeta de sonido en `wpctl status`, portales que respondían y el teclado elegido. Cada greeter mostró todas las sesiones una sola vez, aceptó una contraseña que necesita ese teclado y volvió al cerrar la sesión. El teclado de la consola y NetworkManager seguían en su sitio tras reiniciar, y una segunda ejecución no cambió ningún archivo. Los cuatro escritorios también arrancaron uno tras otro desde la consola, sin greeter.
+
+En la primera VM, un teclado virtual pulsó todos los [atajos de Niri](#atajos-de-niri) en cada uno de los nueve teclados, y Niri 26.04 ejecutó siempre la acción correcta. En el español se comprobó además el efecto de los atajos de esa tabla y de las teclas de volumen y micrófono, estas últimas con y sin Noctalia.
+
+Fuera de Void se comprobaron, con los archivos que genera el script: Umbriel sin Noctalia en una VM de QEMU, donde el lanzador y las teclas de volumen llamaron a Fuzzel y `wpctl`; la configuración del repositorio (clave aceptada o rechazada, repositorio inaccesible, cancelación) con XBPS real y repositorios locales firmados de prueba; y los nueve teclados en libxkbcommon 1.13.2 y kbd 2.9.0, las versiones de Void.
 
 Queda por comprobar:
 
-- Paquetes XBPS para arquitectura/libc objetivo; DKMS NVIDIA con kernel/headers reales, DRM/KMS y login en RTX 4060 Ti. Los paquetes NVIDIA nonfree tienen restricciones de arquitectura/libc.
-- Instalación de Umbriel, Sway + Noctalia, SDDM y tuigreet, y acceso desde cada greeter, en un Void instalado; teclado de la consola tras reiniciar; login Niri/Sway/Plasma, permisos del seat, D-Bus, runtime y diálogos/screencasting de portales.
-- `wpctl status`, `pactl info` (`pactl` requiere `pulseaudio-utils`), aplicaciones ALSA, emparejamiento Bluetooth y reproducción/micrófono/cambio de perfiles de auriculares.
-- Migración de red, credenciales Wi-Fi, reconexión y persistencia tras reiniciar, desde consola local.
-- Paquetes Noctalia de terceros, usuario/permisos del greeter y entradas de sesión tras reiniciar un Void instalado en disco.
+- GPU reales: los drivers de Intel, AMD y NVIDIA, DKMS de NVIDIA con el kernel/headers reales, DRM/KMS y login en RTX 4060 Ti. Los paquetes NVIDIA nonfree tienen restricciones de arquitectura/libc.
+- Paquetes XBPS para otras arquitecturas y para musl.
+- Sonido audible, aplicaciones ALSA, emparejamiento Bluetooth y reproducción/micrófono/cambio de perfiles de auriculares.
+- Wi-Fi con NetworkManager: credenciales y reconexión.
+- Las teclas multimedia y de brillo: las VM no tenían reproductor ni pantalla con brillo ajustable.
+- Compartir pantalla y diálogos de archivos desde aplicaciones reales, y la tapa y la suspensión en un portátil.
 
 El fallback Nouveau no elimina paquetes NVIDIA/blacklists anteriores ni garantiza Vulkan. Los drivers legacy pueden fallar con kernels recientes y no garantizan compatibilidad con todos los compositores Wayland. Conservar configuración personalizada puede requerir integración manual aunque el script termine.
 

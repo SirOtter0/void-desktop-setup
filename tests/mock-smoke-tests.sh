@@ -14,17 +14,35 @@ assert_not_contains() { if grep -Eq -- "$2" "$1"; then fail "unexpected '$2' in 
 assert_absent() { [[ ! -e "$1" && ! -L "$1" ]] || fail "unexpected path $1"; }
 assert_link() { [[ -L "$1" && "$(readlink "$1")" == "$2" ]] || fail "incorrect link $1 -> $2"; }
 assert_package() { assert_contains "$CASE_DIR/packages" "^$1$"; }
+# What is still on the console when the installation ends.
+save_summary() { sed 's/\x1b\[[0-9;]*m//g' "$CASE_DIR/run.log" | sed -n '/Setup completed successfully\|Instalación completada/,$p' > "$CASE_DIR/summary"; }
 assert_no_package() { assert_not_contains "$CASE_DIR/packages" "^$1$"; }
+# Niri's shortcuts, one per line: the keys and what they do. It rejects the whole file if one is
+# repeated, whatever the order of its modifiers.
+save_shortcuts() {
+    sed -n '/^binds {$/,/^}$/s|^ *\([^ /][^ ]*\) .*{ \(.*\); }.*$|\1 \2|p' "$CASE_DIR/home/.config/niri/config.kdl" > "$CASE_DIR/shortcuts"
+    local repeated
+    repeated="$(awk '{
+        keys = tolower($1); key = keys; sub(/.*\+/, "", key)
+        print (keys ~ /mod\+/) (keys ~ /ctrl\+/) (keys ~ /shift\+/) (keys ~ /alt\+/) (keys ~ /mod5\+/), key
+    }' "$CASE_DIR/shortcuts" | sort | uniq -d)"
+    [[ -z "$repeated" ]] || fail "repeated shortcuts in $CASE_DIR: $repeated"
+}
+assert_shortcut() { grep -Fxq -- "$1 $2" "$CASE_DIR/shortcuts" || fail "'$1' does not do '$2' in $CASE_DIR"; }
 
 new_case() {
     CASE_DIR="$TMP_ROOT/$1"
+    # Its path is written in the desktops' files, so it must not contain the name of the case.
+    LAUNCHER="$TMP_ROOT/local-bin/void-desktop-pipewire"
+    rm -rf "${LAUNCHER%/*}"
+    mkdir -p "${LAUNCHER%/*}"
     mkdir -p "$CASE_DIR"/{bin,sv,services,home,etc,backgrounds,noctalia-greeter,applications,system-repos,sessions,system-sessions}
     printf '[Desktop Entry]\nName=Niri\nExec=/usr/bin/niri --session\nType=Application\nDesktopNames=niri\n' > "$CASE_DIR/system-sessions/niri.desktop"
     printf '[Desktop Entry]\nName=Sway\nExec=sway\nType=Application\nDesktopNames=sway;wlroots\n' > "$CASE_DIR/system-sessions/sway.desktop"
     mkdir -p "$CASE_DIR/examples"/{pipewire,wireplumber} "$CASE_DIR/alsa-share" "$CASE_DIR/etc/alsa" "$CASE_DIR/etc/pipewire" "$CASE_DIR/etc/turnstile"
     local svc
     # Audio service dirs deliberately exist: the script must never enable them.
-    for svc in dbus bluetoothd greetd sddm NetworkManager elogind seatd turnstiled accounts-daemon pipewire wireplumber pipewire-pulse pulseaudio dhcpcd wpa_supplicant iwd connmand wicd; do
+    for svc in dbus bluetoothd greetd sddm NetworkManager elogind seatd turnstiled pipewire wireplumber pipewire-pulse pulseaudio dhcpcd wpa_supplicant iwd connmand wicd; do
         mkdir -p "$CASE_DIR/sv/$svc"
     done
     touch "$CASE_DIR/examples/pipewire/20-pipewire-pulse.conf" "$CASE_DIR/examples/wireplumber/10-wireplumber.conf"
@@ -39,6 +57,7 @@ new_case() {
     FAIL_SV=0
     FAIL_SV_SVC=""
     FAIL_NM_LINK=0
+    INTERRUPT=0
     # ok, unreachable or unapproved. XBPS treats the last two very differently:
     # `-S` succeeds without a reachable repository, but its packages do not exist;
     # an unapproved key is asked for on stdin, even with -y, and every sync fails
@@ -101,6 +120,11 @@ EOS
     cat > "$CASE_DIR/bin/sv" <<'EOS'
 #!/usr/bin/env bash
 printf 'sv %s\n' "$*" >> "$MOCK_ROOT/actions"
+# It answers once runsv has started, which is when runsv looks for a "down" file.
+if [[ "$1" == status ]]; then
+    if [[ -e "$2/down" ]]; then echo "${2##*/} waits"; else echo "${2##*/} starts"; fi >> "$MOCK_ROOT/runsv"
+    if [[ "${MOCK_INTERRUPT:-0}" == 1 ]]; then kill -TERM 0; fi # Like closing the terminal.
+fi
 if [[ "$1" == down && -n "${MOCK_FAIL_SV_SVC:-}" && "${2##*/}" == "$MOCK_FAIL_SV_SVC" ]]; then
     exit 1
 fi
@@ -113,6 +137,10 @@ if [[ "${MOCK_FAIL_NM_LINK:-0}" == 1 && "${!#}" == "$MOCK_ROOT/services/NetworkM
     exit 1
 fi
 exec /usr/bin/ln "$@"
+EOS
+    cat > "$CASE_DIR/bin/sleep" <<'EOS'
+#!/usr/bin/env bash
+printf 'sleep %s\n' "$*" >> "$MOCK_ROOT/actions"
 EOS
     cat > "$CASE_DIR/bin/chown" <<'EOS'
 #!/usr/bin/env bash
@@ -166,7 +194,7 @@ run_case() {
     env "${LOCALE[@]}" PATH="$CASE_DIR/bin:$PATH" TARGET_SCRIPT="$TARGET_SCRIPT" \
         MOCK_ROOT="$CASE_DIR" MOCK_LSPCI_OUTPUT="$GPU_OUTPUT" MOCK_MISSING_CMDS="$MISSING_CMDS" \
         MOCK_UNAVAILABLE_PACKAGE="$UNAVAILABLE_PACKAGE" MOCK_FAIL_SV="$FAIL_SV" MOCK_FAIL_SV_SVC="$FAIL_SV_SVC" MOCK_FAIL_NM_LINK="$FAIL_NM_LINK" \
-        MOCK_UNIVERSAL_REPO="$UNIVERSAL_REPO" \
+        MOCK_UNIVERSAL_REPO="$UNIVERSAL_REPO" MOCK_INTERRUPT="$INTERRUPT" \
         VDS_CURRENT_USER=tester VDS_CURRENT_HOME="$CASE_DIR/home" VDS_INPUT_FILE="$CASE_DIR/input" \
         VDS_ALLOW_NON_ROOT=1 VDS_DRY_RUN_EXEC=1 \
         VDS_SV_DIR="$CASE_DIR/sv" VDS_SERVICE_DIR="$CASE_DIR/services" \
@@ -177,7 +205,7 @@ run_case() {
         VDS_NOCTALIA_GREETER_DIR="$CASE_DIR/noctalia-greeter" VDS_EXAMPLES_DIR="$CASE_DIR/examples" \
         VDS_APPLICATIONS_DIR="$CASE_DIR/applications" VDS_ALSA_SHARE_DIR="$CASE_DIR/alsa-share" \
         VDS_ALSA_CONF_DIR="$CASE_DIR/etc/alsa" VDS_PIPEWIRE_SYSTEM_DIR="$CASE_DIR/etc/pipewire" \
-        VDS_TURNSTILE_CONF="$CASE_DIR/etc/turnstile/turnstiled.conf" \
+        VDS_TURNSTILE_CONF="$CASE_DIR/etc/turnstile/turnstiled.conf" VDS_PIPEWIRE_LAUNCHER="$LAUNCHER" \
         VDS_XORG_CONF_DIR="$CASE_DIR/etc/X11/xorg.conf.d" VDS_RC_CONF="$CASE_DIR/etc/rc.conf" \
         timeout 15 "${launch[@]}" < "$TARGET_SCRIPT" > "$CASE_DIR/run.log" 2>&1 || status=$?
     if [[ "$status" != "$expected" ]]; then
@@ -202,7 +230,7 @@ check_os() {
 snapshot() {
     # Include contents, link targets, modes, inode/mtime and state from mocked commands.
     local path
-    for path in "$CASE_DIR/home" "$CASE_DIR/etc" "$CASE_DIR/services" "$CASE_DIR/backgrounds" "$CASE_DIR/noctalia-greeter"; do
+    for path in "$CASE_DIR/home" "$CASE_DIR/etc" "$CASE_DIR/services" "$CASE_DIR/backgrounds" "$CASE_DIR/noctalia-greeter" "${LAUNCHER%/*}"; do
         find "$path" -printf '%p %y %m %i %T@ %l\n' | sort
         find "$path" -type f -exec sha256sum {} + | sort
     done
@@ -245,7 +273,10 @@ assert_package intel-media-driver
 assert_package elogind
 assert_package wireplumber-elogind
 assert_no_package seatd
-assert_link "$CASE_DIR/services/elogind" "$CASE_DIR/sv/elogind"
+# PAM starts elogind through D-Bus. Its service would restart forever once that happens.
+assert_absent "$CASE_DIR/services/elogind"
+assert_link "$CASE_DIR/services/dbus" "$CASE_DIR/sv/dbus"
+assert_not_contains "$CASE_DIR/run.log" 'services skipped|acpid'
 assert_link "$CASE_DIR/services/NetworkManager" "$CASE_DIR/sv/NetworkManager"
 assert_contains "$CASE_DIR/groups" '^network$'
 assert_contains "$CASE_DIR/home/.config/sway/config" '^include /etc/sway/config$'
@@ -254,7 +285,7 @@ assert_contains "$CASE_DIR/home/.config/sway/config" '^bindsym --no-warn .mod\+R
 assert_contains "$CASE_DIR/home/.config/sway/config" '^bindsym --no-warn .mod\+d exec fuzzel$'
 assert_not_contains "$CASE_DIR/home/.config/sway/config" 'noctalia|bar-0'
 assert_contains "$CASE_DIR/sessions/sway.desktop" '^Exec=dbus-run-session /usr/bin/sway$' # For a greeter added later.
-assert_contains "$CASE_DIR/home/.config/sway/config" '^exec pipewire$'
+assert_contains "$CASE_DIR/home/.config/sway/config" "^exec $LAUNCHER\$"
 assert_contains "$CASE_DIR/home/.config/sway/config" '^exec dbus-update-activation-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP=sway$'
 assert_package xdg-desktop-portal-wlr
 assert_package xdg-desktop-portal-gtk
@@ -262,7 +293,8 @@ assert_no_package xdg-desktop-portal-kde
 assert_no_package xdg-desktop-portal-gnome
 assert_contains "$CASE_DIR/home/.config/xdg-desktop-portal/sway-portals.conf" 'ScreenCast=wlr;'
 assert_audio
-assert_contains "$CASE_DIR/actions" 'chown tester .*/home/\.config$'
+assert_contains "$CASE_DIR/actions" 'chown tester: .*/home/\.config$'
+assert_contains "$CASE_DIR/actions" 'chown -h tester: .*/10-wireplumber\.conf$'
 snapshot > "$CASE_DIR/before"
 cp "$CASE_DIR/actions" "$CASE_DIR/actions-before"
 run_case $'2\n\n\ny\ny'
@@ -308,13 +340,13 @@ GPU_OUTPUT='01:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD
 run_case $'1 2 3 1\n1 2 2\n1\ny\nn\ny'
 for pkg in mesa-dri vulkan-loader mesa-vulkan-radeon mesa-vaapi linux-firmware-amd kde-plasma niri sway umbriel noctalia xdg-desktop-portal-umbriel xdg-desktop-portal-gnome xdg-desktop-portal-wlr xdg-desktop-portal-kde xdg-desktop-portal-gtk; do assert_package "$pkg"; done
 [[ "$(grep -cx niri "$CASE_DIR/packages")" == 1 ]] || fail 'duplicate niri'
-assert_contains "$CASE_DIR/home/.config/niri/config.kdl" '^spawn-at-startup "pipewire"$'
+assert_contains "$CASE_DIR/home/.config/niri/config.kdl" "^spawn-at-startup \"$LAUNCHER\"\$"
 assert_contains "$CASE_DIR/home/.config/niri/config.kdl" '^spawn-at-startup "noctalia" "--daemon"$'
 assert_contains "$CASE_DIR/home/.config/niri/config.kdl" 'XCURSOR_SIZE "24"'
 assert_contains "$CASE_DIR/home/.config/xdg-desktop-portal/niri-portals.conf" 'FileChooser=gtk;'
 assert_contains "$CASE_DIR/home/.config/xdg-desktop-portal/niri-portals.conf" 'Secret=gnome-keyring;'
 assert_package gnome-keyring
-assert_link "$CASE_DIR/home/.config/autostart/pipewire.desktop" "$CASE_DIR/applications/pipewire.desktop"
+assert_contains "$CASE_DIR/home/.config/autostart/pipewire.desktop" "^Exec=$LAUNCHER\$"
 assert_contains "$CASE_DIR/etc/universalrepository.conf" '^repository=https://universalrepo.pages.dev/void$'
 assert_audio
 snapshot > "$CASE_DIR/before"
@@ -443,7 +475,7 @@ ln -s "$CASE_DIR/sv/seatd" "$CASE_DIR/services/seatd"
 run_case $'\n2\n\nn\ny'
 assert_package kde-plasma
 assert_package elogind
-assert_link "$CASE_DIR/services/elogind" "$CASE_DIR/sv/elogind"
+assert_absent "$CASE_DIR/services/elogind"
 assert_link "$CASE_DIR/services/seatd" "$CASE_DIR/sv/seatd"
 assert_no_package turnstile
 
@@ -526,7 +558,7 @@ assert_no_package noctalia
 assert_no_package greetd
 assert_absent "$CASE_DIR/etc/universalrepository.conf"
 assert_contains "$CASE_DIR/run.log" 'NOT maintained by Void Linux'
-assert_contains "$CASE_DIR/home/.config/niri/config.kdl" 'spawn-at-startup "pipewire"'
+assert_contains "$CASE_DIR/home/.config/niri/config.kdl" "^spawn-at-startup \"$LAUNCHER\"\$"
 assert_not_contains "$CASE_DIR/home/.config/niri/config.kdl" 'spawn-at-startup "noctalia"'
 new_case noctalia_accept
 run_case $'1\n1\n1\ny\nn\ny'
@@ -785,11 +817,11 @@ run_case $'3\n1\n1\ny\nn\ny'
 for pkg in umbriel xdg-desktop-portal-umbriel noctalia noctalia-greeter greetd dejavu-fonts-ttf kitty fuzzel; do assert_package "$pkg"; done
 for pkg in niri sway kde-plasma xdg-desktop-portal-gnome xdg-desktop-portal-wlr xdg-desktop-portal-kde; do assert_no_package "$pkg"; done
 assert_contains "$CASE_DIR/home/.config/umbriel/config.toml" '^files = \["/usr/share/umbriel/config.toml"\]$'
-assert_contains "$CASE_DIR/home/.config/umbriel/config.toml" '^autostart = \["pipewire", "noctalia"\]$'
+assert_contains "$CASE_DIR/home/.config/umbriel/config.toml" "^autostart = \[\"$LAUNCHER\", \"noctalia\"\]\$"
 assert_contains "$CASE_DIR/home/.config/umbriel/config.toml" '^layout = "es"$'
 assert_contains "$CASE_DIR/home/.config/umbriel/config.toml" '^"Mod\+Shift\+E" = .*"spawn fuzzel"'
 assert_not_contains "$CASE_DIR/home/.config/umbriel/config.toml" '^"(Mod|XF86.*)" =' # Packaged ones open Noctalia.
-assert_contains "$CASE_DIR/actions" 'chown tester .*/umbriel/config.toml$'
+assert_contains "$CASE_DIR/actions" 'chown tester: .*/umbriel/config.toml$'
 assert_absent "$CASE_DIR/home/.config/niri"
 assert_absent "$CASE_DIR/sessions/umbriel.desktop" # start-umbriel starts its own user bus.
 assert_contains "$CASE_DIR/etc/greetd.toml" '^command = ".*/noctalia-greeter-session"$'
@@ -850,7 +882,7 @@ run_case $'1 3\n1\n1\ny\nn\ny'
 for pkg in niri umbriel xdg-desktop-portal-umbriel noctalia noctalia-greeter greetd; do assert_package "$pkg"; done
 for pkg in sway kde-plasma; do assert_no_package "$pkg"; done
 assert_contains "$CASE_DIR/home/.config/niri/config.kdl" '^spawn-at-startup "noctalia" "--daemon"$'
-assert_contains "$CASE_DIR/home/.config/umbriel/config.toml" '^autostart = \["pipewire", "noctalia"\]$'
+assert_contains "$CASE_DIR/home/.config/umbriel/config.toml" "^autostart = \[\"$LAUNCHER\", \"noctalia\"\]\$"
 assert_contains "$CASE_DIR/run.log" 'GPU: +Intel Corporation UHD Graphics 620$'
 assert_contains "$CASE_DIR/run.log" 'Window managers: +Niri, Umbriel$'
 assert_contains "$CASE_DIR/run.log" 'Environment: +Noctalia$'
@@ -892,7 +924,7 @@ run_case $'3\n\n\ny\nn\ny'
 for pkg in umbriel xdg-desktop-portal-umbriel fuzzel wireplumber dejavu-fonts-ttf; do assert_package "$pkg"; done
 for pkg in noctalia noctalia-greeter greetd; do assert_no_package "$pkg"; done
 assert_absent "$CASE_DIR/services/greetd"
-assert_contains "$CASE_DIR/home/.config/umbriel/config.toml" '^autostart = \["pipewire"\]$'
+assert_contains "$CASE_DIR/home/.config/umbriel/config.toml" "^autostart = \[\"$LAUNCHER\"\]\$"
 assert_contains "$CASE_DIR/home/.config/umbriel/config.toml" '^"Mod" = "spawn fuzzel"$'
 assert_contains "$CASE_DIR/home/.config/umbriel/config.toml" '^"XF86AudioRaiseVolume" = .*"spawn wpctl set-volume '
 assert_contains "$CASE_DIR/home/.config/umbriel/config.toml" '^"XF86AudioLowerVolume" = .*"spawn wpctl set-volume '
@@ -914,7 +946,7 @@ assert_package noctalia
 for file in niri/config.kdl sway/config umbriel/config.toml; do assert_contains "$CASE_DIR/run.log" "/$file does not mention Noctalia"; done
 assert_contains "$CASE_DIR/run.log" '^    spawn-at-startup "noctalia" "--daemon"$'
 assert_contains "$CASE_DIR/run.log" '^    exec noctalia$'
-assert_contains "$CASE_DIR/run.log" '^    autostart = \["pipewire", "noctalia"\]'
+assert_contains "$CASE_DIR/run.log" "^    autostart = \[\"$LAUNCHER\", \"noctalia\"\]"
 
 new_case noctalia_already_started
 run_case $'1 2 3\n1\n1\ny\nn\ny'
@@ -949,6 +981,41 @@ assert_link "$CASE_DIR/services/greetd" "$CASE_DIR/sv/greetd"
 assert_absent "$CASE_DIR/services/sddm"
 assert_contains "$CASE_DIR/run.log" 'Greeter: +tuigreet$'
 assert_not_contains "$CASE_DIR/run.log" 'Add this third-party repository'
+
+# A login manager would cover the terminal before the summary, which asks for a reboot.
+for greeter in 1:greetd 2:sddm 3:greetd; do
+    svc="${greeter#*:}"
+    new_case "greeter_waits_for_reboot_${greeter%:*}"
+    LANGUAGE=2
+    printf 'repository=https://universalrepo.pages.dev/void\n' > "$CASE_DIR/system-repos/community.conf"
+    answers="$(printf '1\n\n%s\nn\ns' "${greeter%:*}")"
+    run_case "$answers"
+    assert_link "$CASE_DIR/services/$svc" "$CASE_DIR/sv/$svc"
+    [[ "$(cat "$CASE_DIR/runsv" 2>/dev/null)" == "$svc waits" ]] || fail "$svc started during the installation"
+    assert_absent "$CASE_DIR/sv/$svc/down" # Otherwise it would not start at the next boot either.
+    assert_not_contains "$CASE_DIR/run.log" 'down de runit'
+    run_case "$answers"
+    [[ "$(cat "$CASE_DIR/runsv")" == "$svc waits" ]] || fail "a second run touched $svc"
+done
+
+new_case greeter_down_flag_kept
+: > "$CASE_DIR/sv/greetd/down"
+run_case $'1\n\n3\nn\ny'
+assert_link "$CASE_DIR/services/greetd" "$CASE_DIR/sv/greetd"
+assert_contains "$CASE_DIR/run.log" 'greetd has a runit down flag; preserved'
+[[ -f "$CASE_DIR/sv/greetd/down" ]] || fail "removed the user's down flag"
+
+# Neither a missing runsvdir nor an interruption may leave the login manager disabled.
+new_case greeter_without_runsvdir
+FAIL_SV=1
+run_case $'1\n\n3\nn\ny'
+assert_link "$CASE_DIR/services/greetd" "$CASE_DIR/sv/greetd"
+assert_absent "$CASE_DIR/sv/greetd/down"
+new_case greeter_wait_interrupted
+INTERRUPT=1
+run_case $'1\n\n3\nn\ny' apply 143
+for _ in {1..30}; do [[ -e "$CASE_DIR/sv/greetd/down" ]] || break; sleep 0.1; done # It outlives the script briefly.
+assert_absent "$CASE_DIR/sv/greetd/down"
 
 # tuigreet shows the same session once per directory, so it only gets the packaged ones.
 new_case greeter_tuigreet
@@ -1044,6 +1111,119 @@ for expected in 1:es:es 2:latam:la-latin1 3:us:us 4:gb:uk 5:fr:fr 6:de:de 7:it:i
     [[ "$(cat "$CASE_DIR/etc/rc.conf")" == "KEYMAP=$keymap" ]] || fail "wrong console keymap for option $number"
 done
 
+# Niri's usual shortcuts. It compares the key without Shift or AltGr (Mod5), so some depend on the
+# keyboard. "lacks" are the keys of its default shortcuts that the keyboard does not have.
+while read -r number lacks help left right expel narrower wider digits; do
+    new_case "niri_shortcuts_$number"
+    KEYBOARD="$number"
+    run_case $'1\n\n\nn\ny'
+    save_shortcuts
+    assert_shortcut "Mod+Shift+$help" 'show-hotkey-overlay'
+    assert_shortcut "Mod+$left" 'consume-or-expel-window-left'
+    assert_shortcut "Mod+$right" 'consume-or-expel-window-right'
+    assert_shortcut "Mod+$expel" 'expel-window-from-column'
+    assert_shortcut "Mod+$narrower" 'set-column-width "-10%"'
+    assert_shortcut "Mod+$wider" 'set-column-width "+10%"'
+    assert_shortcut "Mod+Shift+$narrower" 'set-window-height "-10%"'
+    assert_shortcut "Mod+Shift+$wider" 'set-window-height "+10%"'
+    read -ra keys <<< "$digits"
+    for workspace in {1..9}; do
+        assert_shortcut "Mod+${keys[workspace - 1]}" "focus-workspace $workspace"
+        assert_shortcut "Mod+Ctrl+${keys[workspace - 1]}" "move-column-to-workspace $workspace"
+    done
+    if grep -Ei "\+($lacks) " "$CASE_DIR/shortcuts"; then fail "keys that keyboard $number does not have"; fi
+done <<'EOF_KEYS'
+1 slash|equal|bracketleft|bracketright apostrophe Mod5+dead_grave Mod5+plus Period Minus plus 1 2 3 4 5 6 7 8 9
+2 slash|equal|bracketleft|bracketright apostrophe braceleft braceright Period Minus plus 1 2 3 4 5 6 7 8 9
+3 none Slash BracketLeft BracketRight Period Minus Equal 1 2 3 4 5 6 7 8 9
+4 none Slash BracketLeft BracketRight Period Minus Equal 1 2 3 4 5 6 7 8 9
+5 slash|period|bracketleft|bracketright|[1-9] comma Mod5+parenleft Mod5+parenright semicolon parenright Equal ampersand eacute quotedbl apostrophe parenleft minus egrave underscore ccedilla
+6 slash|equal|bracketleft|bracketright ssharp Mod5+8 Mod5+9 Period Minus plus 1 2 3 4 5 6 7 8 9
+7 slash|equal|bracketleft|bracketright apostrophe Mod5+egrave Mod5+plus Period Minus plus 1 2 3 4 5 6 7 8 9
+8 slash|equal|bracketleft|bracketright apostrophe Mod5+8 Mod5+9 Period Minus plus 1 2 3 4 5 6 7 8 9
+9 none Slash BracketLeft BracketRight Period Minus Equal 1 2 3 4 5 6 7 8 9
+EOF_KEYS
+
+# The same on every keyboard. The ones this script always had are kept: Mod+Shift+E opens Fuzzel.
+new_case niri_shortcuts
+run_case $'1\n\n\nn\ny'
+save_shortcuts
+while read -r shortcut action; do assert_shortcut "$shortcut" "$action"; done <<'EOF_SHORTCUTS'
+Mod+Return spawn "kitty"
+Mod+Shift+E spawn "fuzzel"
+Mod+D spawn "fuzzel"
+Mod+Q close-window
+Ctrl+Alt+Delete quit
+Mod+Left focus-column-left
+Mod+Right focus-column-right
+Mod+Up focus-window-up
+Mod+Down focus-window-down
+Mod+Ctrl+Left move-column-left
+Mod+Ctrl+Right move-column-right
+Mod+Ctrl+Up move-window-up
+Mod+Ctrl+Down move-window-down
+Mod+Page_Down focus-workspace-down
+Mod+Page_Up focus-workspace-up
+Mod+Ctrl+Page_Down move-column-to-workspace-down
+Mod+Ctrl+Page_Up move-column-to-workspace-up
+Mod+Shift+Left focus-monitor-left
+Mod+Shift+Ctrl+Left move-column-to-monitor-left
+Mod+Comma consume-window-into-column
+Mod+R switch-preset-column-width
+Mod+F maximize-column
+Mod+Shift+F fullscreen-window
+Mod+V toggle-window-floating
+Mod+Shift+V switch-focus-between-floating-and-tiling
+Mod+O toggle-overview
+Print screenshot
+XF86AudioRaiseVolume spawn "wpctl" "set-volume" "-l" "1" "@DEFAULT_AUDIO_SINK@" "5%+"
+XF86AudioLowerVolume spawn "wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "5%-"
+XF86AudioMute spawn "wpctl" "set-mute" "@DEFAULT_AUDIO_SINK@" "toggle"
+EOF_SHORTCUTS
+# Without Noctalia nothing here handles these.
+assert_not_contains "$CASE_DIR/shortcuts" 'XF86(MonBrightness|AudioPlay)|playerctl|brightnessctl|alacritty|swaylock'
+
+# With it, they go through Noctalia, as in Umbriel, so that it shows its indicators.
+new_case niri_shortcuts_noctalia
+run_case $'1\n1\n\ny\nn\ny'
+save_shortcuts
+while read -r shortcut action; do assert_shortcut "$shortcut" "$action"; done <<'EOF_SHORTCUTS'
+Mod+Return spawn "kitty"
+Mod+Left focus-column-left
+Ctrl+Alt+Delete quit
+XF86AudioRaiseVolume spawn "noctalia" "msg" "volume-up"
+XF86AudioLowerVolume spawn "noctalia" "msg" "volume-down"
+XF86AudioMute spawn "noctalia" "msg" "volume-mute"
+XF86AudioMicMute spawn "noctalia" "msg" "mic-mute"
+XF86AudioPlay spawn "noctalia" "msg" "media" "toggle"
+XF86AudioNext spawn "noctalia" "msg" "media" "next"
+XF86AudioPrev spawn "noctalia" "msg" "media" "previous"
+XF86MonBrightnessUp spawn "noctalia" "msg" "brightness-up"
+XF86MonBrightnessDown spawn "noctalia" "msg" "brightness-down"
+EOF_SHORTCUTS
+assert_not_contains "$CASE_DIR/shortcuts" wpctl
+
+# Earlier versions wrote only three. Their file is kept, and the script says how to get the rest.
+new_case niri_shortcuts_older_version
+mkdir -p "$CASE_DIR/home/.config/niri"
+config="$CASE_DIR/home/.config/niri/config.kdl"
+printf '// focus-column-left\nlayout {\n    focus-ring { width 2; }\n}\nbinds {\n    Mod+Return { spawn "kitty"; }\n    Mod+Q { close-window; }\n    Mod+Shift+E { spawn "fuzzel"; }\n}\n' > "$config"
+cp "$config" "$CASE_DIR/older"
+run_case $'1\n\n\nn\ny'
+cmp "$CASE_DIR/older" "$config" || fail 'changed an existing Niri configuration'
+save_summary # The warnings are repeated there.
+assert_contains "$CASE_DIR/summary" '/niri/config.kdl has no shortcuts to move between windows'
+assert_contains "$CASE_DIR/summary" "^ +mv -i $config $config.old$"
+mv "$config" "$config.old"
+run_case $'1\n\n\nn\ny'
+save_shortcuts
+assert_shortcut Mod+Left focus-column-left
+run_case $'1\n\n\nn\ny'
+assert_not_contains "$CASE_DIR/run.log" 'has no shortcuts'
+echo 'include "my-shortcuts.kdl"' > "$config" # They may be in another file.
+run_case $'1\n\n\nn\ny'
+assert_not_contains "$CASE_DIR/run.log" 'has no shortcuts'
+
 # Enter keeps the console's keyboard. Without one, or with the default one, the language decides.
 number=0
 while IFS='|' read -r language before layout after; do
@@ -1098,9 +1278,16 @@ run_case $'1 2 3\n2\n2\nn\ny'
 assert_contains "$CASE_DIR/etc/X11/xorg.conf.d/00-keyboard.conf" '^ +Option "XkbLayout" "de"$'
 assert_contains "$CASE_DIR/etc/rc.conf" '^KEYMAP=de$'
 diff -r "$CASE_DIR/home-before" "$CASE_DIR/home" || fail 'changed an existing user configuration'
-for file in niri/config.kdl sway/config umbriel/config.toml kxkbrc; do assert_contains "$CASE_DIR/run.log" "/$file keeps its keyboard. For German, set:"; done
+save_summary
+for file in niri/config.kdl sway/config umbriel/config.toml kxkbrc; do
+    assert_contains "$CASE_DIR/run.log" "→ .*/$file keeps its keyboard. For German, set:"
+    assert_contains "$CASE_DIR/summary" "^  → .*/$file keeps its keyboard. For German, set:"
+done
 # Niri and Umbriel reject a repeated section, so the line says which one it belongs to.
-for line in 'layout "de" // input > keyboard > xkb' 'input type:keyboard xkb_layout de' 'layout = "de" # \[input.keyboard\]' 'LayoutList=de'; do assert_contains "$CASE_DIR/run.log" "^    $line$"; done
+for line in 'layout "de" // input > keyboard > xkb' 'input type:keyboard xkb_layout de' 'layout = "de" # \[input.keyboard\]' 'LayoutList=de'; do
+    assert_contains "$CASE_DIR/run.log" "^    $line$"
+    assert_contains "$CASE_DIR/summary" "^      $line$"
+done
 
 # Enter keeps the login screen, but it also gets the chosen keyboard. tuigreet uses the console's.
 new_case keyboard_kept_noctalia_greeter
@@ -1236,7 +1423,7 @@ assert_contains "$CASE_DIR/etc/greetd.toml" '^command = "/usr/bin/tuigreet '
 new_case preserve_custom
 mkdir -p "$CASE_DIR/home/.config"/{niri,sway,umbriel,xdg-desktop-portal,autostart,pipewire/pipewire.conf.d}
 printf '// custom niri\n' > "$CASE_DIR/home/.config/niri/config.kdl"
-printf '# custom sway\n' > "$CASE_DIR/home/.config/sway/config"
+printf '# custom sway, without the D-Bus part\nexec pipewire\n' > "$CASE_DIR/home/.config/sway/config"
 printf '# custom umbriel\n' > "$CASE_DIR/home/.config/umbriel/config.toml"
 printf '[preferred]\ndefault=gtk;\n' > "$CASE_DIR/home/.config/xdg-desktop-portal/niri-portals.conf"
 printf '# custom pipewire\n' > "$CASE_DIR/home/.config/pipewire/pipewire.conf"
@@ -1256,19 +1443,65 @@ sha256sum --quiet -c "$CASE_DIR/custom-checksums" || fail 'overwrote custom file
 assert_link "$CASE_DIR/home/.config/pipewire/pipewire.conf.d/20-pipewire-pulse.conf" /missing/custom-pulse.conf
 assert_link "$CASE_DIR/etc/alsa/50-pipewire.conf" /missing/custom-alsa.conf
 assert_contains "$CASE_DIR/run.log" 'Custom PipeWire configuration preserved'
-assert_contains "$CASE_DIR/run.log" 'Preserving existing Umbriel configuration'
+for file in niri/config.kdl sway/config umbriel/config.toml; do assert_contains "$CASE_DIR/run.log" "/$file does not use the PipeWire launcher"; done
+for line in "spawn-at-startup \"$LAUNCHER\"" "exec $LAUNCHER" "autostart = \[\"$LAUNCHER\", \"noctalia\"\] # \[general\]"; do assert_contains "$CASE_DIR/run.log" "^    $line$"; done
+assert_contains "$CASE_DIR/run.log" '/sway/config does not pass its environment to D-Bus'
+assert_contains "$CASE_DIR/run.log" '^    exec dbus-update-activation-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP=sway$'
 run_case $'1 2 3\n1 2\n1\nn\ny'
 sha256sum --quiet -c "$CASE_DIR/custom-checksums" || fail 'second run overwrote custom files'
+
+# A closed session leaves its PipeWire running, without its D-Bus bus and so without sound
+# devices, and that one does not let another start. Only that one is replaced.
+new_case pipewire_launcher
+run_case $'2\n\n\nn\ny'
+[[ -x "$LAUNCHER" ]] || fail 'the PipeWire launcher is not executable'
+touch "$CASE_DIR/open-bus"
+# Like the real one, it takes a moment to end, and only then does it release its lock.
+env DBUS_SESSION_BUS_ADDRESS="unix:path=$CASE_DIR/closed-bus,guid=1" bash -c 'trap "sleep 0.3; exit" TERM; for _ in {1..300}; do sleep 0.1; done' &
+closed=$!
+env DBUS_SESSION_BUS_ADDRESS="unix:path=$CASE_DIR/open-bus,guid=1" sleep 30 &
+open=$!
+env -u DBUS_SESSION_BUS_ADDRESS sleep 30 &
+without=$!
+printf '#!/usr/bin/env bash\necho %s %s %s\n' "$closed" "$open" "$without" > "$CASE_DIR/bin/pgrep"
+cat > "$CASE_DIR/bin/pipewire" <<'EOS'
+#!/usr/bin/env bash
+for pid in $(pgrep); do
+    if kill -0 "$pid" 2>/dev/null; then echo "$pid"; fi
+done > "$MOCK_ROOT/still-running"
+EOS
+chmod +x "$CASE_DIR/bin/pgrep" "$CASE_DIR/bin/pipewire"
+rm "$CASE_DIR/bin/sleep" # The launcher really waits.
+MOCK_ROOT="$CASE_DIR" PATH="$CASE_DIR/bin:$PATH" "$LAUNCHER"
+kill "$open" "$without"
+[[ "$(cat "$CASE_DIR/still-running")" == "$open"$'\n'"$without" ]] || fail 'the launcher did not stop only the PipeWire of the closed session'
+
+# Versions without the launcher linked the package's file, which starts PipeWire directly.
+new_case kde_autostart_of_older_version
+mkdir -p "$CASE_DIR/home/.config/autostart"
+ln -s "$CASE_DIR/applications/pipewire.desktop" "$CASE_DIR/home/.config/autostart/pipewire.desktop"
+run_case $'\n2\n\nn\ny' dry
+assert_link "$CASE_DIR/home/.config/autostart/pipewire.desktop" "$CASE_DIR/applications/pipewire.desktop"
+assert_not_contains "$CASE_DIR/run.log" 'Preserving existing configuration'
+run_case $'\n2\n\nn\ny'
+[[ ! -L "$CASE_DIR/home/.config/autostart/pipewire.desktop" ]] || fail 'kept the link of an older version'
+assert_contains "$CASE_DIR/home/.config/autostart/pipewire.desktop" "^Exec=$LAUNCHER\$"
+assert_contains "$CASE_DIR/applications/pipewire.desktop" '^Exec=pipewire$'
+assert_not_contains "$CASE_DIR/run.log" 'Preserving existing configuration'
 
 new_case pulseaudio_existing
 echo pulseaudio > "$CASE_DIR/packages"
 run_case $'2\n\n\nn\ny'
-assert_not_contains "$CASE_DIR/home/.config/sway/config" '^exec pipewire$'
+assert_not_contains "$CASE_DIR/home/.config/sway/config" 'pipewire'
+assert_absent "$LAUNCHER"
 assert_contains "$CASE_DIR/run.log" 'stop/remove pulseaudio manually'
+run_case $'2\n\n\nn\ny'
+assert_not_contains "$CASE_DIR/run.log" 'PipeWire launcher'
 new_case global_audio_existing
 ln -s "$CASE_DIR/sv/pipewire" "$CASE_DIR/services/pipewire"
 run_case $'\n2\n\nn\ny'
 assert_absent "$CASE_DIR/home/.config/autostart/pipewire.desktop"
+assert_absent "$LAUNCHER"
 assert_contains "$CASE_DIR/run.log" 'Existing global audio service pipewire'
 
 # Real dry-run snapshots: no files, links, packages, groups or service actions change.
@@ -1333,16 +1566,16 @@ run_case $'2\n\n\nn\ny'
 [[ -d "$CASE_DIR/services/bluetoothd" && ! -L "$CASE_DIR/services/bluetoothd" ]] || fail 'overwrote custom service directory'
 assert_contains "$CASE_DIR/run.log" 'Preserving existing service entry'
 new_case service_down
-: > "$CASE_DIR/sv/elogind/down"
+: > "$CASE_DIR/sv/bluetoothd/down"
 run_case $'2\n\n\nn\ny'
 assert_contains "$CASE_DIR/run.log" 'runit down flag; preserved'
-[[ -f "$CASE_DIR/sv/elogind/down" ]] || fail 'removed down flag'
+[[ -f "$CASE_DIR/sv/bluetoothd/down" ]] || fail 'removed down flag'
 new_case audio_missing_example
 rm "$CASE_DIR/examples/wireplumber/10-wireplumber.conf"
 run_case $'2\n\n\nn\ny'
 assert_absent "$CASE_DIR/home/.config/pipewire/pipewire.conf.d/10-wireplumber.conf"
 assert_contains "$CASE_DIR/run.log" 'Missing package example'
-assert_not_contains "$CASE_DIR/home/.config/sway/config" '^exec pipewire$'
+assert_not_contains "$CASE_DIR/home/.config/sway/config" 'pipewire'
 new_case missing_greeter
 MISSING_CMDS=noctalia-greeter-session
 run_case $'1\n1\n1\ny\nn\ny'
@@ -1409,6 +1642,65 @@ for compositor in 1 2; do
     cmp "$CASE_DIR/before" "$CASE_DIR/after" || fail 'alternative session repeat changed state'
     cmp "$CASE_DIR/actions-before" "$CASE_DIR/actions" || fail 'alternative session repeat mutated system'
 done
+
+new_case elogind_chosen_without_service
+run_case $'2\n\n\nn\ny'
+ln -s "$CASE_DIR/sv/seatd" "$CASE_DIR/services/seatd"
+run_case $'2\n\n\nn\ny'
+assert_contains "$CASE_DIR/run.log" 'Existing seatd preserved'
+assert_no_package turnstile
+assert_absent "$CASE_DIR/services/turnstiled"
+ln -s "$CASE_DIR/sv/turnstiled" "$CASE_DIR/services/turnstiled"
+run_case $'2\n\n\nn\ny'
+assert_contains "$CASE_DIR/run.log" 'cannot confirm manage_rundir=no'
+assert_no_package turnstile
+
+new_case elogind_service_with_greeter
+ln -s "$CASE_DIR/sv/elogind" "$CASE_DIR/services/elogind"
+run_case $'2\n\n\nn\ny'
+assert_not_contains "$CASE_DIR/run.log" 'elogind messages'
+run_case $'2\n\n3\nn\ny'
+assert_contains "$CASE_DIR/run.log" "elogind messages.*sudo rm $CASE_DIR/services/elogind"
+assert_link "$CASE_DIR/services/elogind" "$CASE_DIR/sv/elogind"
+run_case $'2\n\n\nn\ny' # The greeter that is already there counts too.
+assert_contains "$CASE_DIR/run.log" "elogind messages.*sudo rm $CASE_DIR/services/elogind"
+
+# Void's installer enables acpid, and elogind handles the same events.
+new_case acpid_with_elogind
+mkdir "$CASE_DIR/sv/acpid"
+echo 'KEYMAP=es' > "$CASE_DIR/etc/rc.conf"
+run_case $'9\n2\n\n\nn\ny'
+assert_contains "$CASE_DIR/run.log" 'is not an option'
+save_summary
+assert_not_contains "$CASE_DIR/summary" 'Warnings to review|not an option'
+ln -s "$CASE_DIR/sv/acpid" "$CASE_DIR/services/acpid"
+run_case $'2\n\n\nn\ny'
+assert_contains "$CASE_DIR/run.log" "suspend twice.*sudo rm $CASE_DIR/services/acpid"
+assert_link "$CASE_DIR/services/acpid" "$CASE_DIR/sv/acpid"
+save_summary
+assert_contains "$CASE_DIR/summary" '^Warnings to review:'
+assert_contains "$CASE_DIR/summary" '^  → acpid also handles the lid'
+assert_not_contains <(sed '1,/Next steps:/d' "$CASE_DIR/summary") 'acpid also'
+
+# The files that the script created already start everything, so a second run has nothing to review.
+new_case second_run_without_warnings
+echo 'KEYMAP=es' > "$CASE_DIR/etc/rc.conf"
+run_case $'1 2 3\n1 2\n1\ny\nn\ny'
+cp -a "$CASE_DIR/home" "$CASE_DIR/home-before"
+run_case $'1 2 3\n1 2\n\nn\ny'
+diff -r "$CASE_DIR/home-before" "$CASE_DIR/home" || fail 'the second run changed the user configuration'
+for desktop in Niri Sway Umbriel; do assert_contains "$CASE_DIR/run.log" "Preserving existing $desktop configuration"; done
+save_summary
+assert_not_contains "$CASE_DIR/summary" 'Warnings to review'
+
+# Without the repository there is no wallpaper to copy, and nothing to do about it.
+new_case piped_without_wallpaper
+pushd "$CASE_DIR" > /dev/null
+run_case $'1\n1\n1\ny\nn\ny' pipe-dry
+popd > /dev/null
+assert_contains "$CASE_DIR/run.log" 'Local wallpaper not found'
+save_summary
+assert_not_contains "$CASE_DIR/summary" 'Local wallpaper'
 
 new_case only_elogind
 echo elogind > "$CASE_DIR/packages"
@@ -1491,7 +1783,7 @@ printf 'manage_rundir=no\n' > "$CASE_DIR/etc/turnstile/turnstiled.conf"
 run_case $'\n2\n\nn\ny'
 assert_package elogind
 assert_package kde-plasma
-assert_link "$CASE_DIR/services/elogind" "$CASE_DIR/sv/elogind"
+assert_absent "$CASE_DIR/services/elogind"
 assert_link "$CASE_DIR/services/turnstiled" "$CASE_DIR/sv/turnstiled"
 assert_contains "$CASE_DIR/etc/turnstile/turnstiled.conf" '^manage_rundir=no$'
 assert_no_package seatd
