@@ -72,6 +72,4 @@ Every desktop and login screen has been tested on Void in virtual machines, but 
 
 ---
 
-Wallpaper and banner art by [Guweiz](https://x.com/ttguweiz) ([source](https://wallhaven.cc/w/rdwjj7)). All rights belong to the artist; the GPL license of this project does not cover it.
-
 [License](LICENSE) · Thanks to [Void Linux](https://voidlinux.org/), [Niri](https://github.com/niri-wm/niri), [Noctalia](https://github.com/noctalia-dev/noctalia), [Umbriel](https://github.com/noctalia-dev/umbriel), [Sway](https://swaywm.org/), [KDE Plasma](https://kde.org/plasma-desktop), [SDDM](https://github.com/sddm/sddm) and [tuigreet](https://github.com/tuigreet/tuigreet).
