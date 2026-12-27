@@ -72,4 +72,6 @@ Todos los escritorios y pantallas de inicio de sesión se han probado en Void co
 
 ---
 
+Ilustración del fondo y del banner: [Guweiz](https://x.com/ttguweiz) ([fuente](https://wallhaven.cc/w/rdwjj7)). Todos los derechos son del artista; la licencia GPL de este proyecto no la cubre.
+
 [Licencia](LICENSE) · Gracias a [Void Linux](https://voidlinux.org/), [Niri](https://github.com/niri-wm/niri), [Noctalia](https://github.com/noctalia-dev/noctalia), [Umbriel](https://github.com/noctalia-dev/umbriel), [Sway](https://swaywm.org/), [KDE Plasma](https://kde.org/plasma-desktop), [SDDM](https://github.com/sddm/sddm) y [tuigreet](https://github.com/tuigreet/tuigreet).
