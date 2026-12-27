@@ -72,4 +72,6 @@ Every desktop and login screen has been tested on Void in virtual machines, but 
 
 ---
 
+Unofficial project, not affiliated with Void Linux. The logo is from the [Void Linux project](https://voidlinux.org/).
+
 [License](LICENSE) · Thanks to [Void Linux](https://voidlinux.org/), [Niri](https://github.com/niri-wm/niri), [Noctalia](https://github.com/noctalia-dev/noctalia), [Umbriel](https://github.com/noctalia-dev/umbriel), [Sway](https://swaywm.org/), [KDE Plasma](https://kde.org/plasma-desktop), [SDDM](https://github.com/sddm/sddm) and [tuigreet](https://github.com/tuigreet/tuigreet).

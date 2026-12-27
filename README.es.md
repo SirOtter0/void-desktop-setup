@@ -72,4 +72,6 @@ Todos los escritorios y pantallas de inicio de sesión se han probado en Void co
 
 ---
 
+Proyecto no oficial, sin relación con Void Linux. El logo es del [proyecto Void Linux](https://voidlinux.org/).
+
 [Licencia](LICENSE) · Gracias a [Void Linux](https://voidlinux.org/), [Niri](https://github.com/niri-wm/niri), [Noctalia](https://github.com/noctalia-dev/noctalia), [Umbriel](https://github.com/noctalia-dev/umbriel), [Sway](https://swaywm.org/), [KDE Plasma](https://kde.org/plasma-desktop), [SDDM](https://github.com/sddm/sddm) y [tuigreet](https://github.com/tuigreet/tuigreet).
